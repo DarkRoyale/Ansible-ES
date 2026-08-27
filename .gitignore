@@ -1,0 +1,9 @@
+.vagrant/
+collections/
+*.retry
+pki/
+*.box
+.vault_pass
+.molecule/
+__pycache__/
+*.pyc

@@ -1,0 +1,26 @@
+---
+lab_subnet: "192.168.240.0/24"
+lab_host_ip: "192.168.240.1"
+lab_nat_subnet: "192.168.179.0/24"
+lab_timezone: "UTC"
+
+es_node_ips: >-
+  {{ groups['es'] | default([])
+     | map('extract', hostvars, 'ansible_host') | list }}
+
+haproxy_ips: >-
+  {{ groups['haproxy'] | default([])
+     | map('extract', hostvars, 'ansible_host') | list }}
+
+mon_ips: >-
+  {{ groups['mon'] | default([])
+     | map('extract', hostvars, 'ansible_host') | list }}
+
+common_base_packages:
+  - curl
+  - ca-certificates
+  - gnupg
+  - jq
+stack_version: "8.15.0"
+es_snapshot_repo_path: /mnt/es-backup
+es_snapshot_repo_name: lab-fs

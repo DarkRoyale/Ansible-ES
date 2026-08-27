@@ -1,0 +1,88 @@
+---
+- name: Validate the scale-out request
+  hosts: localhost
+  gather_facts: false
+  tags: [scale_out]
+  tasks:
+    - name: Require an explicit node name
+      ansible.builtin.assert:
+        that:
+          - new_node is defined
+          - new_node in (groups['es'] | default([]))
+        fail_msg: >-
+          new_node is not defined or not in the es group
+        quiet: true
+
+    - name: Validate quorum safety for master-eligible nodes
+      ansible.builtin.assert:
+        that:
+          - (groups['es_master'] | default([]) | length) is odd
+        fail_msg: >-
+          The number of master-eligible nodes is even: {{ groups['es_master'] | default([]) | length }}.
+          Ssplit-brain will occur if the network is split.
+          Set an odd es_master_count in cluster.yml.
+        quiet: true
+      tags: [scale_out]
+
+- name: Prepare the cluster for the new node (firewall + discovery)
+  hosts: "es:!{{ new_node }}"
+  become: true
+  serial: 1
+  gather_facts: true
+  tags: [scale_out]
+  tasks:
+    - name: Check if elasticsearch is already installed on this node
+      ansible.builtin.stat:
+        path: /usr/share/elasticsearch/bin/elasticsearch
+      register: es_installed
+
+    - name: Refresh the firewall allowlist for the new peer
+      ansible.builtin.include_role:
+        name: common
+        tasks_from: firewall
+      when: es_installed.stat.exists
+
+    - name: Refresh discovery.seed_hosts on existing nodes
+      ansible.builtin.include_role:
+        name: elasticsearch
+        tasks_from: configure
+      when: es_installed.stat.exists
+
+    - name: Apply config changes before new node starts
+      ansible.builtin.meta: flush_handlers
+      when: es_installed.stat.exists
+
+- name: Build the new node (now all peers accept its traffic)
+  hosts: "{{ new_node }}"
+  become: true
+  gather_facts: true
+  tags: [scale_out]
+  roles:
+    - common
+    - certs
+    - hardening
+    - elasticsearch
+
+- name: Confirm the new node joined
+  hosts: "{{ new_node }}"
+  become: true
+  gather_facts: false
+  tags: [scale_out]
+  tasks:
+    - name: Read the cluster membership
+      ansible.builtin.shell:
+        cmd: >-
+          curl -s --cacert {{ es_certs_dir }}/ca.crt -u "elastic:$ES_PASS"
+          'https://localhost:9200/_cat/nodes?h=name,node.role,master'
+      environment:
+        ES_PASS: "{{ vault_es_elastic_password }}"
+      register: eso_nodes
+      until: >
+        eso_nodes.stdout_lines | select('match', '^' + new_node + '\\b') | list | length == 1
+      retries: 30
+      delay: 10
+      changed_when: false
+
+    - name: Show the resulting cluster
+      ansible.builtin.debug:
+        var: eso_nodes.stdout_lines

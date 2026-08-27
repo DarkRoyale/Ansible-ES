@@ -1,0 +1,133 @@
+---
+- name: Assert PKI inputs are available
+  ansible.builtin.assert:
+    that:
+      - vault_ca_passphrase is defined
+      - vault_ca_passphrase | length >= 12
+    fail_msg: >-
+      vault_ca_passphrase is missing or too short
+      check inventory/lab/group_vars/es/vault.yml
+    run_once: true
+
+- name: Create the local PKI directory
+  ansible.builtin.file:
+    path: "{{ certs_local_dir }}"
+    state: directory
+    mode: "0700"
+  delegate_to: localhost
+  become: false
+  run_once: true
+
+- name: Generate the CA private key
+  community.crypto.openssl_privatekey:
+    path: "{{ certs_ca_key }}"
+    size: "{{ certs_ca_key_size }}"
+    passphrase: "{{ vault_ca_passphrase }}"
+    cipher: auto
+    mode: "0600"
+  delegate_to: localhost
+  become: false
+  run_once: true
+
+- name: Build the CA signing request
+  community.crypto.openssl_csr:
+    path: "{{ certs_local_dir }}/ca.csr"
+    privatekey_path: "{{ certs_ca_key }}"
+    privatekey_passphrase: "{{ vault_ca_passphrase }}"
+    common_name: "{{ certs_ca_cn }}"
+    basic_constraints:
+      - "CA:TRUE"
+    basic_constraints_critical: true
+    key_usage:
+      - keyCertSign
+      - cRLSign
+    key_usage_critical: true
+    mode: "0600"
+  delegate_to: localhost
+  become: false
+  run_once: true
+
+- name: Self-sign the CA certificate
+  community.crypto.x509_certificate:
+    path: "{{ certs_ca_crt }}"
+    csr_path: "{{ certs_local_dir }}/ca.csr"
+    privatekey_path: "{{ certs_ca_key }}"
+    privatekey_passphrase: "{{ vault_ca_passphrase }}"
+    provider: selfsigned
+    selfsigned_not_after: "+{{ certs_ca_days }}d"
+    mode: "0644"
+    force: "{{ certs_force_regenerate | default(false) | bool }}"
+  delegate_to: localhost
+  become: false
+  run_once: true
+
+- name: Generate node private keys
+  community.crypto.openssl_privatekey:
+    path: "{{ certs_local_dir }}/{{ inventory_hostname }}-{{ item.name }}.key"
+    size: "{{ certs_key_size }}"
+    mode: "0600"
+  loop: "{{ certs_profiles }}"
+  loop_control:
+    label: "{{ inventory_hostname }} {{ item.name }}"
+  delegate_to: localhost
+  become: false
+
+- name: Build node signing requests
+  community.crypto.openssl_csr:
+    path: "{{ certs_local_dir }}/{{ inventory_hostname }}-{{ item.name }}.csr"
+    privatekey_path: "{{ certs_local_dir }}/{{ inventory_hostname }}-{{ item.name }}.key"
+    common_name: "{{ inventory_hostname }}"
+    subject_alt_name: "{{ item.sans }}"
+    key_usage:
+      - digitalSignature
+      - keyEncipherment
+    extended_key_usage:
+      - serverAuth
+      - clientAuth
+    mode: "0600"
+  loop: "{{ certs_profiles }}"
+  loop_control:
+    label: "{{ inventory_hostname }} {{ item.name }} → {{ item.sans | join(', ') }}"
+  delegate_to: localhost
+  become: false
+
+- name: Sign node certificates with the lab CA
+  community.crypto.x509_certificate:
+    path: "{{ certs_local_dir }}/{{ inventory_hostname }}-{{ item.name }}.crt"
+    csr_path: "{{ certs_local_dir }}/{{ inventory_hostname }}-{{ item.name }}.csr"
+    provider: ownca
+    ownca_path: "{{ certs_ca_crt }}"
+    ownca_privatekey_path: "{{ certs_ca_key }}"
+    ownca_privatekey_passphrase: "{{ vault_ca_passphrase }}"
+    ownca_not_after: "+{{ certs_node_days }}d"
+    mode: "0644"
+    force: "{{ certs_force_regenerate | default(false) | bool }}"
+  loop: "{{ certs_profiles }}"
+  loop_control:
+    label: "{{ inventory_hostname }} {{ item.name }}"
+  delegate_to: localhost
+  become: false
+
+- name: Create the certificate directory on the node
+  ansible.builtin.file:
+    path: "{{ certs_remote_dir }}"
+    state: directory
+    owner: root
+    mode: "0750"
+
+- name: Install the CA certificate on the node
+  ansible.builtin.copy:
+    src: "{{ certs_ca_crt }}"
+    dest: "{{ certs_remote_dir }}/ca.crt"
+    owner: root
+    mode: "0644"
+
+- name: Install node certificates and keys
+  ansible.builtin.copy:
+    src: "{{ certs_local_dir }}/{{ inventory_hostname }}-{{ item.0.name }}.{{ item.1 }}"
+    dest: "{{ certs_remote_dir }}/{{ item.0.name }}.{{ item.1 }}"
+    owner: root
+    mode: "{{ '0640' if item.1 == 'key' else '0644' }}"
+  loop: "{{ certs_profiles | product(['crt', 'key']) | list }}"
+  loop_control:
+    label: "{{ item.0.name }}.{{ item.1 }}"

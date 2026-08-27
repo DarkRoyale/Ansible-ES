@@ -1,0 +1,81 @@
+---
+- name: Assert supported distribution
+  ansible.builtin.assert:
+    that:
+      - ansible_facts['distribution'] == 'Ubuntu'
+      - ansible_facts['distribution_major_version'] | int >= 22
+    fail_msg: >-
+      {{ ansible_facts['distribution'] }}
+      {{ ansible_facts['distribution_version'] }}.
+
+- name: Install base packages
+  ansible.builtin.apt:
+    name: "{{ common_base_packages }}"
+    state: present
+    update_cache: true
+    cache_valid_time: 3600
+
+- name: Set system timezone
+  community.general.timezone:
+    name: "{{ lab_timezone }}"
+
+- name: Ensure time synchronisation is running
+  ansible.builtin.systemd_service:
+    name: "{{ common_timesync_service }}"
+    enabled: true
+    state: started
+
+# SWAP
+- name: Detect active swap devices
+  ansible.builtin.command:
+    cmd: swapon --noheadings --show=NAME
+  register: common_swap_active
+  changed_when: false
+  check_mode: false
+  when: common_disable_swap
+
+- name: Turn off swap immediately
+  ansible.builtin.command:
+    cmd: swapoff --all
+  when:
+    - common_disable_swap
+    - common_swap_active.stdout | default('') | trim | length > 0
+  changed_when: true
+
+- name: Comment out swap entries in fstab
+  ansible.builtin.replace:
+    path: /etc/fstab
+    regexp: '^(\s*[^#\s]\S*\s+\S+\s+swap\s+.*)$'
+    replace: '# \1'
+    backup: true
+  when: common_disable_swap
+
+# KERNEL
+- name: Apply kernel parameters
+  ansible.posix.sysctl:
+    name: "{{ item.key }}"
+    value: "{{ item.value }}"
+    sysctl_file: "{{ common_sysctl_file }}"
+    sysctl_set: true
+    reload: true
+    state: present
+  loop: "{{ common_sysctl | dict2items }}"
+  loop_control:
+    label: "{{ item.key }} = {{ item.value }}"
+
+# LIMITS
+- name: Set file descriptor and memlock limits
+  community.general.pam_limits:
+    dest: "{{ common_limits_file }}"
+    domain: "{{ item.domain }}"
+    limit_type: "{{ item.limit_type }}"
+    limit_item: "{{ item.limit_item }}"
+    value: "{{ item.value }}"
+  loop: "{{ common_limits }}"
+  loop_control:
+    label: "{{ item.domain }} {{ item.limit_type }} {{ item.limit_item }}"
+
+- name: Configure host firewall
+  ansible.builtin.include_tasks: firewall.yml
+  when: common_firewall_enabled | bool
+  tags: [firewall]

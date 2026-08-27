@@ -1,0 +1,20 @@
+---
+- name: Reload Prometheus
+  ansible.builtin.systemd_service:
+    name: "{{ mon_prometheus_service }}"
+    state: reloaded
+
+- name: Restart Prometheus
+  ansible.builtin.systemd_service:
+    name: "{{ mon_prometheus_service }}"
+    state: restarted
+
+- name: Restart the Elasticsearch exporter
+  ansible.builtin.systemd_service:
+    name: "{{ mon_es_exporter_service }}"
+    state: restarted
+
+- name: Restart Grafana
+  ansible.builtin.systemd_service:
+    name: "{{ mon_grafana_service }}"
+    state: restarted

@@ -1,0 +1,46 @@
+---
+# PACKAGE AND SERVICE
+haproxy_packages:
+  - haproxy
+haproxy_service_name: haproxy
+haproxy_user: haproxy
+haproxy_group: haproxy
+haproxy_conf: /etc/haproxy/haproxy.cfg
+
+# CA
+haproxy_local_ca: "{{ playbook_dir }}/../pki/ca.crt"
+haproxy_ca_file: /etc/haproxy/ca.crt
+
+haproxy_mode: tcp
+
+# ENTRY POINT
+haproxy_bind_address: "0.0.0.0"
+haproxy_frontend_port: 9200
+haproxy_max_conn: 2048
+
+# BACKEND
+haproxy_backend_hosts: "{{ groups['es'] | default([]) }}"
+haproxy_backend_port: 9200
+haproxy_balance_algorithm: roundrobin
+haproxy_backend_verify: required
+
+# HEALTH CHECK
+haproxy_check_path: /_cluster/health
+haproxy_check_expect: 200
+haproxy_check_interval: 5s
+haproxy_check_fall: 3
+haproxy_check_rise: 2
+haproxy_check_auth_user: ""
+haproxy_check_auth_password: ""
+
+# TIMEOUTS
+haproxy_timeout_connect: 5s
+haproxy_timeout_client: 60s
+haproxy_timeout_server: 60s
+haproxy_timeout_check: 5s
+
+# STATISTICS AND METRICS
+haproxy_stats_enabled: true
+haproxy_stats_port: 8405
+haproxy_stats_uri: /stats
+haproxy_metrics_uri: /metrics

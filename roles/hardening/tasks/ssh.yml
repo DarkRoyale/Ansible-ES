@@ -1,0 +1,52 @@
+---
+- name: Make sure a key is authorised before passwords are switched off
+  ansible.builtin.command:
+    cmd: "grep -c -E '^(ssh|ecdsa)-' /home/{{ hardening_ssh_keep_user }}/.ssh/authorized_keys"
+  register: hardening_authorized_keys
+  changed_when: false
+  failed_when: false
+
+- name: Refuse to disable password authentication without a working key
+  ansible.builtin.assert:
+    that:
+      - hardening_authorized_keys.rc == 0
+      - (hardening_authorized_keys.stdout | trim | int) >= 1
+    fail_msg: >-
+      There is no key in /home/{{ hardening_ssh_keep_user }}/.ssh/authorized_keys.
+    quiet: true
+  when: hardening_ssh_password_auth == "no"
+
+- name: Deploy the login banner
+  ansible.builtin.template:
+    src: issue.net.j2
+    dest: "{{ hardening_banner_file }}"
+    owner: root
+    group: root
+    mode: "0644"
+
+- name: Deploy the SSH hardening drop-in
+  ansible.builtin.template:
+    src: sshd_hardening.conf.j2
+    dest: "{{ hardening_sshd_dropin }}"
+    owner: root
+    group: root
+    mode: "0600"
+    backup: true
+    validate: "/usr/sbin/sshd -t -f %s"
+  notify: Reload sshd
+
+- name: Validate the complete sshd configuration
+  ansible.builtin.command:
+    cmd: /usr/sbin/sshd -t
+  changed_when: false
+
+- name: Flush handlers so a broken configuration surfaces here, not later
+  ansible.builtin.meta: flush_handlers
+
+- name: Confirm the daemon still answers after the reload
+  ansible.builtin.wait_for:
+    host: "{{ ansible_host }}"
+    port: 22
+    timeout: 30
+  delegate_to: localhost
+  become: false

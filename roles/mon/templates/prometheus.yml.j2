@@ -1,0 +1,38 @@
+#jinja2: trim_blocks: True, lstrip_blocks: True
+# ЗГЕНЕРОВАНО Ansible (roles/mon) — ручні правки буде втрачено.
+global:
+  scrape_interval: {{ mon_scrape_interval }}
+  evaluation_interval: {{ mon_scrape_interval }}
+  external_labels:
+    lab: {{ mon_lab_label }}
+
+scrape_configs:
+  - job_name: prometheus
+    static_configs:
+      - targets: ["127.0.0.1:{{ mon_prometheus_port }}"]
+
+  - job_name: node
+    static_configs:
+      {% for host in mon_node_targets %}
+      - targets: ["{{ hostvars[host].ansible_host }}:{{ mon_node_exporter_port }}"]
+        labels:
+          instance: "{{ host }}"
+          tier: "{{ 'elasticsearch' if (host in (groups['es'] | default([]))) else 'infra' }}"
+      {% endfor %}
+
+  - job_name: elasticsearch
+    static_configs:
+      - targets: ["127.0.0.1:{{ mon_es_exporter_port }}"]
+        labels:
+          cluster: "{{ mon_cluster_label }}"
+
+  {% if mon_haproxy_targets | length > 0 %}
+  - job_name: haproxy
+    metrics_path: {{ mon_haproxy_metrics_path }}
+    static_configs:
+      {% for host in mon_haproxy_targets %}
+      - targets: ["{{ hostvars[host].ansible_host }}:{{ mon_haproxy_stats_port }}"]
+        labels:
+          instance: "{{ host }}"
+      {% endfor %}
+  {% endif %}

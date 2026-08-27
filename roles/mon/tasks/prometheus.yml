@@ -1,0 +1,44 @@
+---
+- name: Install Prometheus
+  ansible.builtin.apt:
+    name: "{{ mon_prometheus_packages }}"
+    state: present
+    update_cache: true
+    cache_valid_time: 3600
+
+- name: Install the lab CA certificate for scraping Elasticsearch
+  ansible.builtin.copy:
+    src: "{{ mon_local_ca }}"
+    dest: "{{ mon_es_ca_file }}"
+    owner: root
+    group: prometheus
+    mode: "0644"
+  notify: Restart the Elasticsearch exporter
+
+- name: Deploy the Prometheus configuration
+  ansible.builtin.template:
+    src: prometheus.yml.j2
+    dest: "{{ mon_prometheus_conf }}"
+    owner: root
+    group: prometheus
+    mode: "0640"
+    backup: true
+    validate: "promtool check config %s"
+  notify: Reload Prometheus
+
+- name: Set the retention window
+  ansible.builtin.lineinfile:
+    path: "{{ mon_prometheus_defaults_file }}"
+    regexp: '^ARGS='
+    line: 'ARGS="--storage.tsdb.retention.time={{ mon_retention }}"'
+    create: true
+    owner: root
+    group: root
+    mode: "0644"
+  notify: Restart Prometheus
+
+- name: Enable and start Prometheus
+  ansible.builtin.systemd_service:
+    name: "{{ mon_prometheus_service }}"
+    state: started
+    enabled: true

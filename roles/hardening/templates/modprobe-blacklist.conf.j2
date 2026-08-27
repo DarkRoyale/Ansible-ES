@@ -1,0 +1,5 @@
+# ЗГЕНЕРОВАНО Ansible (roles/hardening)
+{% for mod in hardening_blocked_modules %}
+install {{ mod }} /bin/true
+blacklist {{ mod }}
+{% endfor %}

@@ -1,0 +1,59 @@
+---
+- name: Install Lynis auditing tool
+  ansible.builtin.apt:
+    name: lynis
+    state: present
+    update_cache: true
+    cache_valid_time: 3600
+  throttle: 1
+
+- name: Run Lynis system audit (quick mode)
+  ansible.builtin.command:
+    cmd: lynis audit system --quick --no-colors
+  register: lynis_audit
+  changed_when: false
+  failed_when: lynis_audit.rc not in [0, 1, 2]
+  throttle: 1
+  timeout: "{{ compliance_timeout | default(600) }}"
+
+- name: Extract hardening index from Lynis output
+  ansible.builtin.set_fact:
+    compliance_hardening_index: "{{ lynis_audit.stdout_lines | select('search', 'Hardening index') | map('extract', split(' '), -1) | first | default('0') }}"
+    lynis_warnings: "{{ lynis_audit.stdout_lines | select('search', '\\[WARNING\\]') | list | length }}"
+    lynis_suggestions: "{{ lynis_audit.stdout_lines | select('search', '\\[SUGGESTION\\]') | list | length }}"
+
+- name: Report Lynis audit results
+  ansible.builtin.debug:
+    msg: >-
+      {{ inventory_hostname }} — Lynis Audit:
+      Hardening Index: {{ compliance_hardening_index }}%,
+      Warnings: {{ lynis_warnings }},
+      Suggestions: {{ lynis_suggestions }}
+
+- name: Create the local report directory
+  ansible.builtin.file:
+    path: "{{ compliance_local_dir }}"
+    state: directory
+    mode: "0755"
+  delegate_to: localhost
+  become: false
+  run_once: true
+
+- name: Save full Lynis report
+  ansible.builtin.copy:
+    content: "{{ lynis_audit.stdout }}"
+    dest: "{{ compliance_local_dir }}/{{ inventory_hostname }}-lynis-report.txt"
+    mode: "0644"
+  delegate_to: localhost
+  become: false
+  run_once: false
+
+- name: Enforce minimum hardening index
+  ansible.builtin.assert:
+    that:
+      - compliance_hardening_index | int >= (compliance_min_hardening_index | default(60) | int)
+    fail_msg: >-
+      {{ inventory_hostname }}: Hardening Index {{ compliance_hardening_index }}%
+      below threshold {{ compliance_min_hardening_index | default(60) }}%
+    quiet: true
+  when: compliance_fail_below_threshold | bool

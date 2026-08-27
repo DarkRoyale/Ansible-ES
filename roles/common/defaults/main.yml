@@ -1,0 +1,29 @@
+---
+# KERNEL PARAMETERS
+common_sysctl:
+  vm.max_map_count: "1048576"
+  vm.swappiness: "1"
+  net.ipv4.tcp_retries2: "5"
+
+common_sysctl_file: /etc/sysctl.d/99-elasticsearch.conf
+common_limits_file: /etc/security/limits.d/99-elasticsearch.conf
+
+# SWAP
+common_disable_swap: true
+
+# LIMITS
+common_limits:
+  - { domain: "*", limit_type: "soft", limit_item: "nofile",  value: "65535" }
+  - { domain: "*", limit_type: "hard", limit_item: "nofile",  value: "65535" }
+  - { domain: "*", limit_type: "soft", limit_item: "memlock", value: "unlimited" }
+  - { domain: "*", limit_type: "hard", limit_item: "memlock", value: "unlimited" }
+
+common_timesync_service: systemd-timesyncd
+common_firewall_enabled: true
+common_firewall_conf: /etc/nftables.conf
+common_firewall_ssh_port: 22
+common_firewall_ssh_sources:
+  - "{{ lab_subnet }}"
+  - "{{ lab_nat_subnet }}"
+common_firewall_allow: []
+common_firewall_trusted_peers: []

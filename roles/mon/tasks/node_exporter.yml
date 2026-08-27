@@ -1,0 +1,13 @@
+---
+- name: Install the Prometheus node exporter
+  ansible.builtin.apt:
+    name: "{{ mon_node_exporter_packages }}"
+    state: present
+    update_cache: true
+    cache_valid_time: 3600
+
+- name: Enable and start the node exporter
+  ansible.builtin.systemd_service:
+    name: "{{ mon_node_exporter_service }}"
+    state: started
+    enabled: true

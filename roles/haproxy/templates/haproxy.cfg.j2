@@ -1,0 +1,58 @@
+#jinja2: trim_blocks: True, lstrip_blocks: True
+# ЗГЕНЕРОВАНО Ansible (roles/haproxy) — ручні правки буде втрачено.
+
+global
+    log /dev/log local0
+    chroot /var/lib/haproxy
+    stats socket /run/haproxy/admin.sock mode 660 level admin
+    stats timeout 30s
+    user {{ haproxy_user }}
+    group {{ haproxy_group }}
+    daemon
+    maxconn {{ haproxy_max_conn }}
+    ssl-default-bind-options ssl-min-ver TLSv1.2 no-tls-tickets
+    ssl-default-server-options ssl-min-ver TLSv1.2 no-tls-tickets
+
+defaults
+    log     global
+    option  dontlognull
+    timeout connect {{ haproxy_timeout_connect }}
+    timeout client  {{ haproxy_timeout_client }}
+    timeout server  {{ haproxy_timeout_server }}
+    timeout check   {{ haproxy_timeout_check }}
+    retries 2
+
+# ENTRY POINT
+frontend es_entry
+    mode {{ haproxy_mode }}
+    bind {{ haproxy_bind_address }}:{{ haproxy_frontend_port }}
+    option tcplog
+    default_backend es_nodes
+
+# ELASTICSEARCH NODES
+backend es_nodes
+    mode {{ haproxy_mode }}
+    balance {{ haproxy_balance_algorithm }}
+    option httpchk
+    {% if haproxy_check_auth_user %}
+    http-check send meth GET uri {{ haproxy_check_path }} hdr Authorization "Basic {{ (haproxy_check_auth_user ~ ':' ~ haproxy_check_auth_password) | b64encode }}"
+    http-check expect status {{ haproxy_check_expect }}
+    {% else %}
+    http-check send meth GET uri {{ haproxy_check_path }}
+    http-check expect rstatus ^(200|401)$
+    {% endif %}
+    {% for host in haproxy_backend_hosts %}
+    server {{ host }} {{ hostvars[host].ansible_host }}:{{ haproxy_backend_port }} check check-ssl ca-file {{ haproxy_ca_file }} verify {{ haproxy_backend_verify }} verifyhost {{ host }} inter {{ haproxy_check_interval }} fall {{ haproxy_check_fall }} rise {{ haproxy_check_rise }}
+    {% endfor %}
+
+{% if haproxy_stats_enabled %}
+listen stats
+    mode http
+    bind {{ haproxy_bind_address }}:{{ haproxy_stats_port }}
+    http-request use-service prometheus-exporter if { path {{ haproxy_metrics_uri }} }
+    stats enable
+    stats uri {{ haproxy_stats_uri }}
+    stats refresh 10s
+    stats show-legends
+    no log
+{% endif %}

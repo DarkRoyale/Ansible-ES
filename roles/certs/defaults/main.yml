@@ -1,0 +1,29 @@
+---
+certs_local_dir: "{{ playbook_dir }}/../pki"
+
+certs_ca_key: "{{ certs_local_dir }}/ca.key"
+certs_ca_crt: "{{ certs_local_dir }}/ca.crt"
+certs_ca_cn: "lab-es CA"
+certs_ca_days: 3650
+certs_ca_key_size: 4096
+
+certs_node_days: 730
+certs_key_size: 3072
+
+certs_node_ip: "{{ hostvars[inventory_hostname].ansible_host }}"
+
+certs_base_sans:
+  - "DNS:{{ inventory_hostname }}"
+  - "IP:{{ certs_node_ip }}"
+
+certs_http_extra_sans:
+  - "DNS:localhost"
+  - "IP:127.0.0.1"
+
+certs_profiles:
+  - name: transport
+    sans: "{{ certs_base_sans }}"
+  - name: http
+    sans: "{{ certs_base_sans + certs_http_extra_sans }}"
+
+certs_remote_dir: "{{ es_certs_dir | default('/etc/elasticsearch/certs') }}"

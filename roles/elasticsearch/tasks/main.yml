@@ -1,0 +1,23 @@
+---
+- name: Install Elasticsearch from the Elastic repository
+  ansible.builtin.include_tasks: install.yml
+  tags: [es_install]
+
+- name: Render Elasticsearch configuration
+  ansible.builtin.include_tasks: configure.yml
+  tags: [es_config]
+
+- name: Seed the Elasticsearch keystore
+  ansible.builtin.include_tasks: keystore.yml
+  tags: [es_config]
+  
+- name: Apply pending configuration before the service block
+  ansible.builtin.meta: flush_handlers
+
+- name: Start Elasticsearch and wait for the cluster
+  ansible.builtin.include_tasks: service.yml
+  tags: [es_service]
+
+- name: Bootstrap cluster settings, roles and service users
+  ansible.builtin.include_tasks: bootstrap.yml
+  tags: [es_bootstrap]

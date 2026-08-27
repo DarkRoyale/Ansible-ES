@@ -1,0 +1,117 @@
+---
+- name: Set up the Elastic apt repository
+  ansible.builtin.include_tasks: repo.yml
+
+- name: Install Elasticsearch {{ es_version }}
+  ansible.builtin.apt:
+    name: "elasticsearch={{ es_version }}"
+    state: present
+    cache_valid_time: 3600
+  throttle: 1
+
+- name: Pin the package so an unattended upgrade cannot move the cluster
+  ansible.builtin.dpkg_selections:
+    name: elasticsearch
+    selection: hold
+  when: es_hold_version | bool
+
+- name: Restore the ownership the package expects on its own directories
+  ansible.builtin.file:
+    path: "{{ item.path }}"
+    state: directory
+    owner: "{{ item.owner }}"
+    group: "{{ es_group }}"
+    mode: "02750"
+  loop:
+    - { path: "{{ es_conf_dir }}", owner: root }
+    - { path: "{{ es_data_dir }}", owner: "{{ es_user }}" }
+    - { path: "{{ es_log_dir }}", owner: "{{ es_user }}" }
+  loop_control:
+    label: "{{ item.path }}"
+
+- name: Look for traces of security auto-configuration
+  ansible.builtin.stat:
+    path: "{{ es_autoconf_dir }}/http_ca.crt"
+  register: es_autoconf_marker
+
+- name: Check whether the node already holds data
+  ansible.builtin.find:
+    paths: "{{ es_data_dir }}"
+    file_type: any
+  register: es_data_contents
+
+- name: Probe whether a formed cluster is already answering here
+  ansible.builtin.uri:
+    url: "{{ es_api }}/_cluster/health"
+    ca_path: "{{ es_certs_dir }}/ca.crt"
+    url_username: elastic
+    url_password: "{{ vault_es_elastic_password }}"
+    force_basic_auth: true
+    timeout: 5
+  register: es_live_probe
+  changed_when: false
+  failed_when: false
+  no_log: true
+
+- name: Look for persisted cluster state on disk
+  ansible.builtin.find:
+    paths: "{{ es_data_dir }}/nodes"
+    patterns: "global-*.st"
+    recurse: true
+    file_type: file
+  register: es_disk_state
+  when: (es_live_probe.status | default(0)) != 200
+
+- name: Decide whether this node must seed a brand-new cluster
+  ansible.builtin.set_fact:
+    es_bootstrap: >-
+      {{ ('master' in es_node_roles)
+         and (es_live_probe.status | default(0)) != 200
+         and (es_disk_state.files | default([]) | length == 0) }}
+
+- name: Refuse to replace the TLS identity of a node that already holds data
+  ansible.builtin.assert:
+    that:
+      - es_data_contents.matched | int == 0
+    fail_msg: >-
+      {{ es_data_dir }} already has data, and the package generated its own CA.
+      Replacing the TLS identity under live data will break the cluster. Here you need manual decision: snapshot and clean reinstallation.
+  when: es_autoconf_marker.stat.exists
+
+- name: Find every artefact the security auto-configuration left behind
+  ansible.builtin.find:
+    paths: "{{ es_conf_dir }}"
+    patterns: "{{ es_autoconf_patterns }}"
+    file_type: any
+    recurse: false
+    hidden: true
+  register: es_autoconf_leftovers
+
+- name: Remove the security auto-configuration artefacts
+  ansible.builtin.file:
+    path: "{{ item.path }}"
+    state: absent
+  loop: "{{ es_autoconf_leftovers.files }}"
+  loop_control:
+    label: "{{ item.path }}"
+  notify: Restart elasticsearch
+
+- name: Drop the keystore seeded by auto-configuration
+  ansible.builtin.file:
+    path: "{{ es_conf_dir }}/elasticsearch.keystore"
+    state: absent
+  when: es_autoconf_marker.stat.exists
+
+- name: Hand our PKI directory over to the elasticsearch group
+  ansible.builtin.file:
+    path: "{{ es_certs_dir }}"
+    state: directory
+    owner: root
+    group: "{{ es_group }}"
+    recurse: true
+
+- name: Keep the PKI directory traversable only by the service
+  ansible.builtin.file:
+    path: "{{ es_certs_dir }}"
+    state: directory
+    mode: "0750"

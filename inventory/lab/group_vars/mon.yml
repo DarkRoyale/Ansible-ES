@@ -1,0 +1,15 @@
+---
+mon_prometheus_port: 9090
+mon_grafana_port: 3000
+mon_node_exporter_port: 9100
+mon_es_exporter_port: 9114
+mon_scrape_interval: 15s
+mon_retention: 7d
+
+common_firewall_allow:
+  - port: "{{ mon_grafana_port }}"
+    sources: ["{{ lab_host_ip }}"]
+  - port: "{{ mon_prometheus_port }}"
+    sources: ["{{ lab_host_ip }}"]
+  - port: 2049
+    sources: "{{ es_node_ips }}"

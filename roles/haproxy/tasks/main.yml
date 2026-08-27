@@ -1,0 +1,51 @@
+---
+- name: Assert there is something to balance
+  ansible.builtin.assert:
+    that:
+      - haproxy_backend_hosts | length > 0
+    fail_msg: >-
+      The es group is empty — HAProxy has nothing to balance.
+      Check inventory/lab/hosts.yml.
+    quiet: true
+
+- name: Install HAProxy
+  ansible.builtin.apt:
+    name: "{{ haproxy_packages }}"
+    state: present
+    update_cache: true
+    cache_valid_time: 3600
+
+- name: Install the lab CA certificate for backend verification
+  ansible.builtin.copy:
+    src: "{{ haproxy_local_ca }}"
+    dest: "{{ haproxy_ca_file }}"
+    owner: root
+    group: "{{ haproxy_group }}"
+    mode: "0644"
+  notify: Reload haproxy
+
+- name: Deploy the HAProxy configuration
+  ansible.builtin.template:
+    src: haproxy.cfg.j2
+    dest: "{{ haproxy_conf }}"
+    owner: root
+    group: "{{ haproxy_group }}"
+    mode: "0640"
+    backup: true
+    validate: "haproxy -c -f %s"
+  notify: Reload haproxy
+
+- name: Enable and start HAProxy
+  ansible.builtin.systemd_service:
+    name: "{{ haproxy_service_name }}"
+    state: started
+    enabled: true
+
+- name: Apply the pending reload before checking the entry point
+  ansible.builtin.meta: flush_handlers
+
+- name: Wait for the entry point to accept connections
+  ansible.builtin.wait_for:
+    host: "{{ ansible_host }}"
+    port: "{{ haproxy_frontend_port }}"
+    timeout: 30

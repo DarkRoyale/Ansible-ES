@@ -1,0 +1,78 @@
+---
+- name: Ensure the apt keyring directory exists
+  ansible.builtin.file:
+    path: "{{ mon_grafana_apt_keyring | dirname }}"
+    state: directory
+    owner: root
+    group: root
+    mode: "0755"
+
+- name: Fetch the Grafana signing key
+  ansible.builtin.get_url:
+    url: "{{ mon_grafana_apt_key_url }}"
+    dest: "{{ mon_grafana_apt_keyring }}"
+    owner: root
+    group: root
+    mode: "0644"
+
+- name: Install the deb822 helper
+  ansible.builtin.apt:
+    name: python3-debian
+    state: present
+    update_cache: true
+    cache_valid_time: 3600
+
+- name: Configure the Grafana repository
+  ansible.builtin.deb822_repository:
+    name: "{{ mon_grafana_apt_filename }}"
+    types: [deb]
+    uris: "{{ mon_grafana_apt_repo_url }}"
+    suites: "{{ mon_grafana_apt_suite }}"
+    components: "{{ mon_grafana_apt_component }}"
+    signed_by: "{{ mon_grafana_apt_keyring }}"
+    state: present
+  register: mon_grafana_repo
+
+- name: Refresh the apt cache after a repository change
+  ansible.builtin.apt:
+    update_cache: true
+  when: mon_grafana_repo.changed
+
+- name: Install Grafana
+  ansible.builtin.apt:
+    name: "{{ mon_grafana_packages }}"
+    state: present
+
+- name: Set the Grafana admin credentials
+  ansible.builtin.lineinfile:
+    path: "{{ mon_grafana_defaults_file }}"
+    regexp: '^GF_SECURITY_ADMIN_{{ item.key }}='
+    line: 'GF_SECURITY_ADMIN_{{ item.key }}={{ item.value }}'
+    create: true
+    owner: root
+    group: root
+    mode: "0600"
+  loop:
+    - { key: "USER", value: "{{ mon_grafana_admin_user }}" }
+    - { key: "PASSWORD", value: "{{ mon_grafana_admin_password }}" }
+  loop_control:
+    label: "GF_SECURITY_ADMIN_{{ item.key }}"
+  no_log: true
+  notify: Restart Grafana
+
+- name: Provision the Grafana data sources
+  ansible.builtin.template:
+    src: grafana-datasources.yml.j2
+    dest: "{{ mon_grafana_provisioning_dir }}/lab.yml"
+    owner: root
+    group: grafana
+    mode: "0640"
+    backup: true
+  no_log: true
+  notify: Restart Grafana
+
+- name: Enable and start Grafana
+  ansible.builtin.systemd_service:
+    name: "{{ mon_grafana_service }}"
+    state: started
+    enabled: true

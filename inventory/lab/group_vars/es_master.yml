@@ -1,0 +1,5 @@
+---
+es_node_roles:
+  - master
+  - data
+

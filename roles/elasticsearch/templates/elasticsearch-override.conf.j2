@@ -1,0 +1,5 @@
+# {{ ansible_managed }}
+[Service]
+LimitMEMLOCK=infinity
+LimitNOFILE={{ es_nofile }}
+TimeoutStartSec={{ es_start_timeout }}

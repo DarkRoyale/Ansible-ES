@@ -1,0 +1,100 @@
+---
+- name: Configure the cluster through its APIs
+  delegate_to: "{{ groups['es_master'] | first }}"
+  run_once: true
+  module_defaults:
+    ansible.builtin.uri:
+      ca_path: "{{ es_certs_dir }}/ca.crt"
+      validate_certs: true
+      url_username: elastic
+      url_password: "{{ vault_es_elastic_password }}"
+      force_basic_auth: true
+      timeout: 120
+  block:
+    - name: Read the current persistent cluster settings
+      ansible.builtin.uri:
+        url: "{{ es_api }}/_cluster/settings?flat_settings=true"
+        method: GET
+      register: es_settings_now
+      changed_when: false
+      no_log: true
+
+    - name: Apply persistent cluster settings
+      ansible.builtin.uri:
+        url: "{{ es_api }}/_cluster/settings"
+        method: PUT
+        body_format: json
+        body:
+          persistent: "{{ es_cluster_settings }}"
+      vars:
+        es_persistent_now: "{{ es_settings_now.json.persistent | default({}) }}"
+      when: es_persistent_now | combine(es_cluster_settings) != es_persistent_now
+      no_log: true
+
+    - name: Define the filebeat_writer role
+      ansible.builtin.uri:
+        url: "{{ es_api }}/_security/role/filebeat_writer"
+        method: PUT
+        body_format: json
+        body:
+          cluster:
+            - monitor
+            - manage_index_templates
+            - manage_ilm
+          indices:
+            - names: ["logs-*"]
+              privileges:
+                - auto_configure
+                - create_index
+                - create_doc
+                - write
+                - view_index_metadata
+      register: es_fb_role
+      changed_when: es_fb_role.json.role.created | default(false)
+      no_log: true
+
+    - name: List the existing native users
+      ansible.builtin.uri:
+        url: "{{ es_api }}/_security/user"
+        method: GET
+      register: es_users_now
+      changed_when: false
+      no_log: true
+
+    - name: Create the service users
+      ansible.builtin.uri:
+        url: "{{ es_api }}/_security/user/{{ item.name }}"
+        method: PUT
+        body_format: json
+        body:
+          password: "{{ item.password }}"
+          roles: "{{ item.roles }}"
+      loop: "{{ es_service_users }}"
+      loop_control:
+        label: "{{ item.name }}"
+      when: item.name not in (es_users_now.json.keys() | list)
+      no_log: true
+
+    - name: Check whether the logs index template exists
+      ansible.builtin.uri:
+        url: "{{ es_api }}/_index_template/logs-lab"
+        method: GET
+        status_code: [200, 404]
+      register: es_tpl_now
+      changed_when: false
+      no_log: true
+
+    - name: Create the index template for shipped logs
+      ansible.builtin.uri:
+        url: "{{ es_api }}/_index_template/logs-lab"
+        method: PUT
+        body_format: json
+        body:
+          index_patterns: ["logs-*"]
+          priority: 200
+          template:
+            settings:
+              number_of_shards: 1
+              number_of_replicas: "{{ es_default_replicas }}"
+      when: es_tpl_now.status == 404
+      no_log: true

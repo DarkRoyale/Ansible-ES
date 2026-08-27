@@ -1,0 +1,21 @@
+---
+- name: Reload the audit rules
+  ansible.builtin.command:
+    cmd: augenrules --load
+  register: hardening_augenrules
+  changed_when: true
+  failed_when: >-
+    hardening_augenrules.rc != 0
+    and 'immutable' not in (hardening_augenrules.stderr | default('') | lower)
+
+- name: Reload auditd
+  ansible.builtin.command:
+    cmd: pkill -HUP -x auditd
+  register: hardening_auditd_hup
+  changed_when: hardening_auditd_hup.rc == 0
+  failed_when: hardening_auditd_hup.rc not in [0, 1]
+
+- name: Reload sshd
+  ansible.builtin.systemd_service:
+    name: ssh
+    state: reloaded

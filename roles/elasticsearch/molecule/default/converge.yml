@@ -1,0 +1,19 @@
+---
+- name: Converge — full Elasticsearch node
+  hosts: test-1
+  become: true
+  vars:
+    es_cluster_name: molecule-es
+    es_heap_mb: 512
+    es_direct_memory_mb: 128
+    es_certs_dir: /etc/elasticsearch/pki
+    es_seed_hosts: []
+    es_initial_masters: ["test-1"]
+    es_node_roles: [master, data]
+    common_firewall_allow:
+      - port: 9200
+        sources: ["{{ lab_subnet }}"]
+  roles:
+    - common
+    - certs
+    - elasticsearch

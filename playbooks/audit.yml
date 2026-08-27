@@ -1,0 +1,8 @@
+---
+- name: Compliance audit — OpenSCAP CIS Level 1 Server
+  hosts: "{{ compliance_hosts | default('all') }}"
+  become: true
+  gather_facts: true
+  tags: [compliance, audit]
+  roles:
+    - compliance

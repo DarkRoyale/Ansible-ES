@@ -1,0 +1,66 @@
+---
+# LABELS
+mon_lab_label: es-lab
+mon_cluster_label: lab-es
+
+# PORTS
+mon_prometheus_port: 9090
+mon_grafana_port: 3000
+mon_node_exporter_port: 9100
+mon_es_exporter_port: 9114
+mon_haproxy_stats_port: 8405
+mon_es_http_port: 9200
+
+# PROMETHEUS
+mon_prometheus_packages:
+  - prometheus
+mon_prometheus_service: prometheus
+mon_prometheus_conf: /etc/prometheus/prometheus.yml
+mon_prometheus_defaults_file: /etc/default/prometheus
+mon_scrape_interval: 15s
+mon_retention: 7d
+
+# HOSTS NAMES
+mon_node_targets: >-
+  {{ (groups['es'] | default([]))
+     + (groups['haproxy'] | default([]))
+     + (groups['mon'] | default([])) }}
+mon_haproxy_targets: "{{ groups['haproxy'] | default([]) }}"
+mon_haproxy_metrics_path: /metrics
+
+# NODE EXPORTER
+mon_node_exporter_packages:
+  - prometheus-node-exporter
+mon_node_exporter_service: prometheus-node-exporter
+
+# ELASTICSEARCH EXPORTER
+mon_es_exporter_packages:
+  - prometheus-elasticsearch-exporter
+mon_es_exporter_service: prometheus-elasticsearch-exporter
+mon_es_exporter_defaults_file: /etc/default/prometheus-elasticsearch-exporter
+mon_es_target_host: >-
+  {{ (groups['haproxy'] | default([]) | first)
+     | default((groups['es'] | default(['es-1'])) | first, true) }}
+mon_es_uri: "https://{{ mon_es_target_host }}:{{ mon_es_http_port }}"
+mon_es_ca_file: /etc/prometheus/es-ca.crt
+mon_local_ca: "{{ playbook_dir }}/../pki/ca.crt"
+mon_es_username: prom_monitor
+mon_es_password: "{{ vault_es_prom_password }}"
+
+# GRAFANA
+mon_grafana_packages:
+  - grafana
+mon_grafana_service: grafana-server
+mon_grafana_apt_key_url: https://apt.grafana.com/gpg.key
+mon_grafana_apt_keyring: /etc/apt/keyrings/grafana.asc
+mon_grafana_apt_repo_url: https://apt.grafana.com
+mon_grafana_apt_suite: stable
+mon_grafana_apt_component: main
+mon_grafana_apt_filename: grafana
+mon_grafana_provisioning_dir: /etc/grafana/provisioning/datasources
+mon_grafana_defaults_file: /etc/default/grafana-server
+mon_grafana_admin_user: admin
+mon_grafana_admin_password: "{{ vault_grafana_admin_password }}"
+mon_grafana_log_index: "logs-*"
+mon_grafana_es_username: grafana_reader
+mon_grafana_es_password: "{{ vault_es_grafana_password | default('') }}"

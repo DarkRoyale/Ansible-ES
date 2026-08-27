@@ -1,0 +1,39 @@
+## ЗГЕНЕРОВАНО Ansible (roles/hardening)
+-D
+-b {{ hardening_auditd_buffer }}
+--backlog_wait_time 60000
+-f 1
+
+-a always,exit -F arch=b64 -S adjtimex,settimeofday,clock_settime -k time-change
+-w /etc/localtime -p wa -k time-change
+
+-w /etc/passwd  -p wa -k identity
+-w /etc/shadow  -p wa -k identity
+-w /etc/group   -p wa -k identity
+-w /etc/gshadow -p wa -k identity
+
+-w /etc/sudoers   -p wa -k scope
+-w /etc/sudoers.d -p wa -k scope
+-w {{ hardening_sudo_log }} -p wa -k actions
+
+-w /var/log/lastlog   -p wa -k logins
+-w /var/run/faillock  -p wa -k logins
+-w /var/log/auth.log  -p wa -k logins
+
+-a always,exit -F arch=b64 -S sethostname,setdomainname -k system-locale
+-w /etc/hosts   -p wa -k system-locale
+-w /etc/network -p wa -k system-locale
+
+-a always,exit -F arch=b64 -S init_module,delete_module -k modules
+-w /sbin/modprobe -p x -k modules
+
+-a always,exit -F arch=b64 -S mount -F auid>=1000 -F auid!=unset -k mounts
+
+-a always,exit -F arch=b64 -S open,openat,truncate,ftruncate -F exit=-EACCES -F auid>=1000 -F auid!=unset -k access
+-a always,exit -F arch=b64 -S open,openat,truncate,ftruncate -F exit=-EPERM  -F auid>=1000 -F auid!=unset -k access
+
+{% for path in hardening_auditd_watch_paths %}
+-w {{ path }} -p wa -k elasticsearch-config
+{% endfor %}
+
+-e {{ 2 if hardening_auditd_immutable else 1 }}

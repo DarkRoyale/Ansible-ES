@@ -1,0 +1,81 @@
+---
+es_version: "{{ stack_version }}"
+
+es_license_type: "trial"          
+es_audit_enabled: true            
+
+es_cluster_name: "lab-es"
+
+es_http_port: 9200
+es_transport_port: 9300
+
+es_bind_hosts:
+  - "_local_"
+  - "{{ ansible_host }}"
+es_publish_host: "{{ ansible_host }}"
+
+es_seed_hosts: >-
+  {{ es_node_ips | product([es_transport_port]) | map('join', ':') | list }}
+es_initial_masters: "{{ groups['es_master'] | default([]) }}"
+
+common_firewall_allow:
+  - port: "{{ es_transport_port }}"
+    sources: "{{ es_node_ips }}"
+    comment: "ES transport"
+
+  - port: "{{ es_http_port }}"
+    sources: "{{ (haproxy_ips | default([])) + (mon_ips | default([])) + [ lab_host_ip ] }}"
+    comment: "ES HTTP -> HAProxy, Prometheus and Grafana"
+
+  - port: 9100
+    sources: "{{ mon_ips | default([]) }}"
+    comment: "node_exporter -> Prometheus"
+
+  - port: 9114
+    sources: "{{ mon_ips | default([]) }}"
+    comment: "elasticsearch_exporter -> Prometheus"
+
+common_firewall_trusted_peers:
+  - port: "{{ es_transport_port }}"
+    sources: "{{ es_node_ips }}"
+es_heap_mb: 640
+es_direct_memory_mb: 128
+
+es_conf_dir: "/etc/elasticsearch"
+es_data_dir: "/var/lib/elasticsearch"
+es_log_dir: "/var/log/elasticsearch"
+es_certs_dir: /etc/elasticsearch/pki
+
+# TLS
+es_autoconfig_enabled: false
+es_transport_verification: "certificate"
+
+# DISK
+es_watermark_low: "85%"
+es_watermark_high: "90%"
+es_watermark_flood: "95%"
+
+# INDEX
+es_default_replicas: 1
+
+# SERVICE USERS
+es_service_users:
+  - name: filebeat_writer
+    roles: ["filebeat_writer"]
+    password: "{{ vault_es_filebeat_password }}"
+  - name: grafana_reader
+    roles: ["viewer"]
+    password: "{{ vault_es_grafana_password }}"
+  - name: prom_monitor
+    roles: ["monitoring_user"]
+    password: "{{ vault_es_prom_password }}"
+
+es_service_passwords:
+  filebeat_writer: "{{ vault_es_filebeat_password }}"
+  grafana_reader: "{{ vault_es_grafana_password }}"
+  prom_monitor: "{{ vault_es_prom_password }}"
+
+certs_http_extra_sans: >-
+  {{ ['DNS:localhost', 'IP:127.0.0.1']
+     + (groups['haproxy'] | default([]) | map('regex_replace', '^', 'DNS:') | list)
+     + (haproxy_ips | default([]) | map('regex_replace', '^', 'IP:') | list) }}

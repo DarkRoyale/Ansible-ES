@@ -1,0 +1,66 @@
+#jinja2: trim_blocks: True, lstrip_blocks: True
+# ЗГЕНЕРОВАНО Ansible (roles/filebeat) — містить пароль, режим 0600.
+
+filebeat.inputs:
+{% for input in filebeat_inputs %}
+  - type: filestream
+    id: {{ input.id }}
+    enabled: true
+    paths:
+{% for path in input.paths %}
+      - {{ path }}
+{% endfor %}
+{% if input.multiline_pattern is defined %}
+    parsers:
+      - multiline:
+          type: pattern
+          pattern: '{{ input.multiline_pattern }}'
+          negate: true
+          match: after
+{% endif %}
+    fields_under_root: true
+    fields:
+      service: {{ input.service }}
+      node: {{ inventory_hostname }}
+      lab: {{ filebeat_lab_label }}
+{% endfor %}
+
+processors:
+  - add_host_metadata:
+      netinfo.enabled: false
+  - drop_fields:
+      fields: ["agent.ephemeral_id", "ecs.version"]
+      ignore_missing: true
+
+setup.template.enabled: false
+setup.template.name: "{{ filebeat_index_prefix }}"
+setup.template.pattern: "{{ filebeat_index_prefix }}-*"
+setup.ilm.enabled: false
+
+output.elasticsearch:
+  hosts:
+{% for host in filebeat_output_hosts %}
+    - "{{ host }}"
+{% endfor %}
+  index: "{{ filebeat_index }}"
+  username: "{{ filebeat_username }}"
+  password: "{{ filebeat_password }}"
+  ssl.enabled: true
+  ssl.verification_mode: {{ filebeat_ssl_verification_mode }}
+  ssl.certificate_authorities:
+    - {{ filebeat_ca_file }}
+  bulk_max_size: {{ filebeat_bulk_max_size }}
+  worker: {{ filebeat_worker }}
+
+queue.mem:
+  events: {{ filebeat_queue_events }}
+
+logging.level: {{ filebeat_logging_level }}
+logging.to_files: true
+logging.files:
+  path: /var/log/filebeat
+  name: filebeat
+  keepfiles: 5
+  permissions: "0640"
+
+monitoring.enabled: false

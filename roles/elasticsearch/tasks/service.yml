@@ -1,0 +1,85 @@
+---
+- name: Verify the service account can walk the entire configuration directory
+  ansible.builtin.command:
+    cmd: runuser -u {{ es_user }} -- find {{ es_conf_dir }} -type d
+    chdir: /tmp
+  register: es_conf_walk
+  changed_when: false
+  failed_when: false
+
+- name: Refuse to start if anything under the configuration directory is unreachable
+  ansible.builtin.assert:
+    that:
+      - es_conf_walk.rc == 0
+      - "'Permission denied' not in (es_conf_walk.stderr | default(''))"
+    fail_msg: >-
+      User {{ es_user }} cannot walk {{ es_conf_dir }}:
+      {{ es_conf_walk.stderr | default('') }}
+      Elasticsearch will fall into LogConfigurator before the logger is initialized.
+    quiet: true
+
+- name: Bring the node up and prove it answers
+  block:
+    - name: Start Elasticsearch without blocking on systemd readiness
+      ansible.builtin.systemd_service:
+        name: "{{ es_service_name }}"
+        state: started
+        enabled: true
+        daemon_reload: true
+      async: "{{ es_start_timeout }}"
+      poll: 0
+      changed_when: false
+
+    - name: Wait for the HTTP layer to answer
+      ansible.builtin.wait_for:
+        host: 127.0.0.1
+        port: "{{ es_http_port }}"
+        timeout: "{{ es_start_timeout }}"
+  rescue:
+    - name: Collect the journal tail
+      ansible.builtin.command:
+        cmd: "journalctl -u {{ es_service_name }} -n 80 --no-pager"
+      register: es_journal
+      changed_when: false
+      failed_when: false
+      ignore_unreachable: true
+
+    - name: Collect the cluster log tail
+      ansible.builtin.command:
+        cmd: "tail -n 80 {{ es_log_dir }}/{{ es_cluster_name }}.log"
+      register: es_log
+      changed_when: false
+      failed_when: false
+      ignore_unreachable: true
+
+    - name: Fail with the actual reason
+      ansible.builtin.fail:
+        msg: |
+          Elasticsearch did not start on {{ inventory_hostname }}.
+          ournalctl
+          {{ es_journal.stdout | default('(unavailable)') }}
+          {{ es_cluster_name }}.log
+          {{ es_log.stdout | default('(unavailable)') }}
+
+- name: Wait for the HTTP layer to answer
+  ansible.builtin.wait_for:
+    host: 127.0.0.1
+    port: "{{ es_http_port }}"
+    timeout: "{{ es_start_timeout }}"
+
+- name: Wait for the cluster to reach at least yellow
+  ansible.builtin.uri:
+    url: "{{ es_api }}/_cluster/health?wait_for_status=yellow&timeout=30s"
+    ca_path: "{{ es_certs_dir }}/ca.crt"
+    url_username: elastic
+    url_password: "{{ vault_es_elastic_password }}"
+    force_basic_auth: true
+    timeout: 60
+  register: es_health
+  until: es_health.status == 200
+  retries: 10
+  delay: 15
+  no_log: true
+
+- name: Apply pending configuration changes as a rolling restart
+  ansible.builtin.meta: flush_handlers

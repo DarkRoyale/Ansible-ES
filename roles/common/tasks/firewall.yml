@@ -1,0 +1,45 @@
+---
+- name: Assert firewall inputs are provided by inventory
+  ansible.builtin.assert:
+    that:
+      - lab_subnet is defined
+      - lab_nat_subnet is defined
+      - lab_host_ip is defined
+    fail_msg: >-
+      Role common expects lab_subnet, lab_nat_subnet and lab_host_ip
+      check inventory/lab/group_vars/all.yml
+
+- name: Install nftables
+  ansible.builtin.apt:
+    name: nftables
+    state: present
+
+- name: Check whether ufw is installed
+  ansible.builtin.stat:
+    path: /lib/systemd/system/ufw.service
+  register: common_ufw_unit
+
+- name: Disable ufw so two firewalls do not fight over the same hooks
+  ansible.builtin.systemd_service:
+    name: ufw
+    state: stopped
+    enabled: false
+    masked: true
+  when: common_ufw_unit.stat.exists
+
+- name: Deploy nftables ruleset
+  ansible.builtin.template:
+    src: nftables.conf.j2
+    dest: "{{ common_firewall_conf }}"
+    owner: root
+    group: root
+    mode: "0600"
+    backup: true
+    validate: "nft -c -f %s"
+  notify: Reload nftables
+
+- name: Enable and start nftables
+  ansible.builtin.systemd_service:
+    name: nftables
+    state: started
+    enabled: true

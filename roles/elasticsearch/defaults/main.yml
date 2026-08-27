@@ -1,0 +1,46 @@
+---
+es_apt_key_url: "https://artifacts.elastic.co/GPG-KEY-elasticsearch"
+es_apt_keyring: "/etc/apt/keyrings/elasticsearch.asc"
+es_apt_repo_url: "https://artifacts.elastic.co/packages/8.x/apt"
+es_apt_repo_suite: "stable"
+es_apt_repo_component: "main"
+es_apt_repo_filename: "elastic-8.x"
+
+es_service_name: elasticsearch
+es_user: elasticsearch
+es_group: elasticsearch
+es_bootstrap: false
+es_home: /usr/share/elasticsearch
+es_heap_mb: "{{ [ (ansible_facts['memtotal_mb'] | int) // 2, 31744 ] | min }}"
+es_memory_lock: true
+es_direct_memory_mb: 256
+es_start_timeout: 600
+es_nofile: 65535
+
+
+es_follower_check_timeout: "30s"
+es_follower_check_retry_count: 5
+es_leader_check_timeout: "30s"
+es_leader_check_retry_count: 5
+es_publish_timeout: "60s"
+
+es_api: "https://localhost:{{ es_http_port }}"
+
+es_watermark_low: "85%"
+es_watermark_high: "90%"
+es_watermark_flood: "95%"
+
+es_cluster_settings:
+  cluster.routing.allocation.disk.threshold_enabled: "true"
+  cluster.routing.allocation.disk.watermark.low: "{{ es_watermark_low }}"
+  cluster.routing.allocation.disk.watermark.high: "{{ es_watermark_high }}"
+  cluster.routing.allocation.disk.watermark.flood_stage: "{{ es_watermark_flood }}"
+
+es_autoconf_dir: "{{ es_conf_dir }}/certs"
+
+es_autoconf_patterns:
+  - "certs"
+  - "certs.*.orig"
+  - "http_ca.crt"
+  - "elasticsearch.yml.*.orig"
+  - "elasticsearch.keystore.*.orig"

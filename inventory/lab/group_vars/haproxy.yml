@@ -1,0 +1,17 @@
+---
+haproxy_stats_port: 8405
+haproxy_frontend_port: 9200
+haproxy_mode: tcp
+
+haproxy_backend_port: "{{ es_http_port | default(9200) }}"
+
+common_firewall_allow:
+  - port: "{{ haproxy_frontend_port }}"
+    sources: "{{ es_node_ips + (mon_ips | default([])) + (haproxy_ips | default([])) + [lab_host_ip] }}"
+    comment: "HAProxy frontend -> ES, Filebeat, Prometheus and Grafana"
+  - port: "{{ haproxy_stats_port }}"
+    sources: "{{ (mon_ips | default([])) + [lab_host_ip] }}"
+    comment: "HAProxy stats -> Prometheus"
+  - port: 9100
+    sources: "{{ mon_ips | default([]) }}"
+    comment: "node_exporter -> Prometheus"

@@ -1,0 +1,145 @@
+---
+- name: Rolling restart of the Elasticsearch cluster
+  hosts: es
+  become: true
+  serial: 1
+  gather_facts: true
+  max_fail_percentage: 0
+  tags: [rolling_restart]
+  vars:
+    esrr_upgrade: false
+    esrr_wait_status: green
+  pre_tasks:
+    - name: Load elasticsearch defaults
+      ansible.builtin.include_vars:
+        file: ../roles/elasticsearch/defaults/main.yml
+  tasks:
+    - name: Pick a peer that stays up while this node restarts
+      ansible.builtin.set_fact:
+        esrr_peer: "{{ (groups['es'] | reject('equalto', inventory_hostname) | list) | first }}"
+        esrr_curl: >-
+          curl -s --connect-timeout 5 --max-time 60
+          --cacert {{ es_certs_dir }}/ca.crt
+          -u "elastic:$ES_PASS" -H 'Content-Type: application/json'
+
+    - name: Announce the pairing
+      ansible.builtin.debug:
+        msg: "Restarting {{ inventory_hostname }}; observer — {{ esrr_peer }}"
+
+    - name: Ask the cluster whether it is healthy
+      ansible.builtin.uri:
+        url: >-
+          https://localhost:9200/_cluster/health?wait_for_status={{ esrr_wait_status }}&timeout=120s
+        ca_path: "{{ es_certs_dir }}/ca.crt"
+        url_username: elastic
+        url_password: "{{ vault_es_elastic_password }}"
+        force_basic_auth: true
+        return_content: true
+        timeout: 150
+        status_code: [200, 408]
+      delegate_to: "{{ esrr_peer }}"
+      register: esrr_pre
+      changed_when: false
+
+    - name: Refuse to start when the cluster is not {{ esrr_wait_status }}
+      ansible.builtin.assert:
+        that:
+          - esrr_pre.json.status == esrr_wait_status
+        fail_msg: >-
+          Cluster is in state '{{ esrr_pre.json.status | default("unknown") }}',
+          expected '{{ esrr_wait_status }}'. Rolling restart stopped,
+          no nodes were touched.
+        quiet: true
+
+    - name: Stop shard allocation so a short outage does not trigger a rebalance
+      ansible.builtin.shell:
+        cmd: >-
+          {{ esrr_curl }} -X PUT 'https://localhost:9200/_cluster/settings'
+          -d '{"persistent":{"cluster.routing.allocation.enable":"primaries"}}'
+      environment:
+        ES_PASS: "{{ vault_es_elastic_password }}"
+      delegate_to: "{{ esrr_peer }}"
+      register: esrr_alloc_off
+      changed_when: "'acknowledged' in esrr_alloc_off.stdout"
+      failed_when: esrr_alloc_off.rc != 0 or 'acknowledged' not in esrr_alloc_off.stdout
+
+    - name: Flush so the node replays fewer translog entries on start
+      ansible.builtin.shell:
+        cmd: "{{ esrr_curl }} -X POST 'https://localhost:9200/_flush'"
+      environment:
+        ES_PASS: "{{ vault_es_elastic_password }}"
+      delegate_to: "{{ esrr_peer }}"
+      changed_when: false
+      failed_when: false
+
+    - name: Release the version hold before upgrading
+      ansible.builtin.dpkg_selections:
+        name: elasticsearch
+        selection: install
+      when: esrr_upgrade | bool
+
+    - name: Upgrade the package
+      ansible.builtin.apt:
+        name: "elasticsearch={{ es_version }}"
+        state: present
+        allow_change_held_packages: true
+      when: esrr_upgrade | bool
+
+    - name: Re-apply the version hold
+      ansible.builtin.dpkg_selections:
+        name: elasticsearch
+        selection: hold
+      when: esrr_upgrade | bool
+
+    - name: Restart the node
+      ansible.builtin.systemd_service:
+        name: "{{ es_service_name }}"
+        state: restarted
+        enabled: true
+
+    - name: Wait for the HTTP layer of this node
+      ansible.builtin.wait_for:
+        host: 127.0.0.1
+        port: "{{ es_http_port }}"
+        timeout: "{{ es_start_timeout }}"
+
+    - name: Wait until the node is back in the cluster
+      ansible.builtin.shell:
+        cmd: "{{ esrr_curl }} 'https://localhost:9200/_cat/nodes?h=name'"
+      environment:
+        ES_PASS: "{{ vault_es_elastic_password }}"
+      delegate_to: "{{ esrr_peer }}"
+      register: esrr_members
+      changed_when: false
+      until: >-
+        esrr_members.rc == 0
+        and inventory_hostname in esrr_members.stdout
+      retries: 30
+      delay: 10
+
+    - name: Re-enable shard allocation
+      ansible.builtin.shell:
+        cmd: >-
+          {{ esrr_curl }} -X PUT 'https://localhost:9200/_cluster/settings'
+          -d '{"persistent":{"cluster.routing.allocation.enable":null}}'
+      environment:
+        ES_PASS: "{{ vault_es_elastic_password }}"
+      delegate_to: "{{ esrr_peer }}"
+      register: esrr_alloc_on
+      changed_when: "'acknowledged' in esrr_alloc_on.stdout"
+      failed_when: esrr_alloc_on.rc != 0 or 'acknowledged' not in esrr_alloc_on.stdout
+
+    - name: Wait for the cluster to return to {{ esrr_wait_status }}
+      ansible.builtin.shell:
+        cmd: "{{ esrr_curl }} 'https://localhost:9200/_cluster/health'"
+      environment:
+        ES_PASS: "{{ vault_es_elastic_password }}"
+      delegate_to: "{{ esrr_peer }}"
+      register: esrr_post
+      changed_when: false
+      until: >-
+        esrr_post.rc == 0
+        and (esrr_post.stdout | trim | length) > 0
+        and ((esrr_post.stdout | from_json).status | default('')) == esrr_wait_status
+      retries: 60
+      delay: 10

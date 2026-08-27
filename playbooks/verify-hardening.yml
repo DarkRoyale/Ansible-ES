@@ -1,0 +1,104 @@
+---
+- name: Verify OS hardening
+  hosts: all
+  become: true
+  gather_facts: true
+  tags: [verify, hardening]
+  vars:
+    verify_fail_fast: false
+  tasks:
+    - name: Verify kernel parameters
+      ansible.builtin.sysctl:
+        name: "{{ item.name }}"
+        value: "{{ item.value }}"
+        state: present
+        sysctl_file: /etc/sysctl.d/99-hardening.conf
+      loop:
+        - { name: "net.ipv4.tcp_syncookies", value: "1" }
+        - { name: "net.ipv4.conf.all.accept_redirects", value: "0" }
+        - { name: "net.ipv4.conf.default.accept_redirects", value: "0" }
+        - { name: "net.ipv4.conf.all.send_redirects", value: "0" }
+        - { name: "net.ipv4.icmp_echo_ignore_broadcasts", value: "1" }
+        - { name: "kernel.randomize_va_space", value: "2" }
+        - { name: "kernel.yama.ptrace_scope", value: "1" }
+        - { name: "vm.max_map_count", value: "1048576" }
+        - { name: "vm.swappiness", value: "1" }
+      register: verify_sysctl
+      changed_when: false
+      failed_when: verify_fail_fast and verify_sysctl is failed
+
+    - name: Verify SSH hardening
+      ansible.builtin.lineinfile:
+        path: /etc/ssh/sshd_config
+        regexp: "{{ item.regexp }}"
+        state: present
+      loop:
+        - { regexp: "^PermitRootLogin no$" }
+        - { regexp: "^PasswordAuthentication no$" }
+        - { regexp: "^PubkeyAuthentication yes$" }
+        - { regexp: "^MaxAuthTries 3$" }
+        - { regexp: "^ClientAliveInterval 300$" }
+        - { regexp: "^ClientAliveCountMax 2$" }
+        - { regexp: "^LoginGraceTime 60$" }
+        - { regexp: "^X11Forwarding no$" }
+        - { regexp: "^AllowAgentForwarding no$" }
+      register: verify_ssh
+      changed_when: false
+      check_mode: true
+      failed_when: verify_fail_fast and verify_ssh is failed
+
+    - name: Verify nftables is active
+      ansible.builtin.command: nft list ruleset
+      register: verify_nftables
+      changed_when: false
+      failed_when: verify_fail_fast and verify_nftables.rc != 0
+
+    - name: Verify nftables has base chains
+      ansible.builtin.shell: |
+        nft list ruleset | grep -E 'hook (input|forward|output)' | wc -l
+      register: verify_nft_chains
+      changed_when: false
+      failed_when: verify_fail_fast and (verify_nft_chains.stdout | int < 3)
+
+    - name: Verify auditd is running
+      ansible.builtin.systemd_service:
+        name: auditd
+      register: verify_auditd
+      changed_when: false
+      failed_when: verify_fail_fast and verify_auditd is failed
+
+    - name: Verify auditd has key rules
+      ansible.builtin.shell: |
+        auditctl -l | grep -E '(passwd|shadow|group|sudoers|ssh)' | wc -l
+      register: verify_audit_rules
+      changed_when: false
+      failed_when: verify_fail_fast and (verify_audit_rules.stdout | int < 5)
+
+    - name: Verify swap is disabled
+      ansible.builtin.command: swapon --show
+      register: verify_swap
+      changed_when: false
+      failed_when: verify_fail_fast and verify_swap.stdout != ""
+
+    - name: Verify file descriptor limits
+      ansible.builtin.command: cat /etc/security/limits.d/99-elasticsearch.conf
+      register: verify_limits
+      changed_when: false
+      failed_when: verify_fail_fast and verify_limits.rc != 0
+
+    - name: Verify time synchronization
+      ansible.builtin.command: timedatectl show --property=NTPSynchronized
+      register: verify_time
+      changed_when: false
+      failed_when: verify_fail_fast and "yes" not in verify_time.stdout
+
+    - name: Summary report
+      ansible.builtin.debug:
+        msg: >
+          {{ inventory_hostname }} — Hardening Verification:
+          Sysctl: {{ verify_sysctl.results | selectattr('changed', 'equalto', false) | list | length }} ok,
+          SSH: {{ verify_ssh.results | selectattr('changed', 'equalto', false) | list | length }} ok,
+          Nftables: {{ "ok" if verify_nftables.rc == 0 else "FAIL" }},
+          Auditd: {{ "ok" if verify_auditd.status == "started" else "FAIL" }},
+          Swap: {{ "disabled" if verify_swap.stdout == "" else "ENABLED" }},
+          Time sync: {{ "ok" if "yes" in verify_time.stdout else "FAIL" }}

@@ -1,0 +1,104 @@
+---
+# SWITCHES
+hardening_ssh_enabled: true
+hardening_kernel_enabled: true
+hardening_accounts_enabled: true
+hardening_auditd_enabled: true
+hardening_auditd_min_rules: 15
+# SSH
+hardening_sshd_dropin: /etc/ssh/sshd_config.d/00-lab-hardening.conf
+hardening_ssh_keep_user: vagrant
+hardening_ssh_permit_root_login: "no"
+hardening_ssh_password_auth: "no"
+hardening_ssh_max_auth_tries: 4
+hardening_ssh_max_sessions: 10
+hardening_ssh_login_grace_time: 60
+hardening_ssh_client_alive_interval: 300
+hardening_ssh_client_alive_count_max: 3
+hardening_ssh_tcp_forwarding: "no"
+hardening_ssh_x11_forwarding: "no"
+hardening_ssh_kex: >-
+  curve25519-sha256,curve25519-sha256@libssh.org,diffie-hellman-group16-sha512,diffie-hellman-group18-sha512
+hardening_ssh_ciphers: >-
+  chacha20-poly1305@openssh.com,aes256-gcm@openssh.com,aes128-gcm@openssh.com,aes256-ctr,aes192-ctr,aes128-ctr
+hardening_ssh_macs: >-
+  hmac-sha2-512-etm@openssh.com,hmac-sha2-256-etm@openssh.com,umac-128-etm@openssh.com
+hardening_banner_file: /etc/issue.net
+
+# KERNEL
+hardening_sysctl_file: /etc/sysctl.d/60-hardening.conf
+hardening_sysctl:
+  net.ipv4.conf.all.rp_filter: "1"
+  net.ipv4.conf.default.rp_filter: "1"
+  net.ipv4.conf.all.accept_redirects: "0"
+  net.ipv4.conf.default.accept_redirects: "0"
+  net.ipv4.conf.all.secure_redirects: "0"
+  net.ipv4.conf.all.send_redirects: "0"
+  net.ipv4.conf.default.send_redirects: "0"
+  net.ipv4.conf.all.accept_source_route: "0"
+  net.ipv4.conf.default.accept_source_route: "0"
+  net.ipv4.conf.all.log_martians: "1"
+  net.ipv4.icmp_echo_ignore_broadcasts: "1"
+  net.ipv4.icmp_ignore_bogus_error_responses: "1"
+  net.ipv4.tcp_syncookies: "1"
+  net.ipv4.ip_forward: "0"
+  net.ipv6.conf.all.accept_ra: "0"
+  net.ipv6.conf.all.accept_redirects: "0"
+  kernel.randomize_va_space: "2"
+  kernel.dmesg_restrict: "1"
+  kernel.kptr_restrict: "1"
+  kernel.yama.ptrace_scope: "1"
+  fs.suid_dumpable: "0"
+  fs.protected_hardlinks: "1"
+  fs.protected_symlinks: "1"
+
+hardening_modprobe_file: /etc/modprobe.d/99-lab-blacklist.conf
+hardening_blocked_modules:
+  - cramfs
+  - freevxfs
+  - jffs2
+  - hfs
+  - hfsplus
+  - udf
+  - usb-storage
+  - dccp
+  - sctp
+  - rds
+  - tipc
+
+# ACCOUNTS
+hardening_login_defs:
+  PASS_MAX_DAYS: "365"
+  PASS_MIN_DAYS: "1"
+  PASS_WARN_AGE: "7"
+  UMASK: "027"
+  ENCRYPT_METHOD: "SHA512"
+
+hardening_sudoers_file: /etc/sudoers.d/99-lab-hardening
+hardening_sudo_log: /var/log/sudo.log
+hardening_sudo_use_pty: false
+
+hardening_file_permissions:
+  - { path: /etc/passwd,          mode: "0644" }
+  - { path: /etc/group,           mode: "0644" }
+  - { path: /etc/shadow,          mode: "0640", group: shadow }
+  - { path: /etc/gshadow,         mode: "0640", group: shadow }
+  - { path: /etc/ssh/sshd_config, mode: "0600" }
+  - { path: /etc/crontab,         mode: "0600" }
+  - { path: /etc/cron.d,          mode: "0700" }
+  - { path: /etc/cron.daily,      mode: "0700" }
+  - { path: /etc/cron.hourly,     mode: "0700" }
+  - { path: /etc/cron.weekly,     mode: "0700" }
+  - { path: /etc/cron.monthly,    mode: "0700" }
+
+# AUDITD
+hardening_auditd_packages:
+  - auditd
+  - audispd-plugins
+hardening_auditd_rules_file: /etc/audit/rules.d/99-lab.rules
+hardening_auditd_buffer: 8192
+hardening_auditd_immutable: false
+hardening_auditd_max_log_file: 20
+hardening_auditd_num_logs: 5
+hardening_auditd_watch_paths:
+  - /etc/elasticsearch

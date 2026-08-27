@@ -1,0 +1,7 @@
+---
+vault_es_elastic_password: "Qon2bf5DiXY4vSLbuyK6f7l9HIjW9GOB"
+vault_es_filebeat_password: "J4FhUQjWBDy6UGnoFtRPKMEaEGXKuFFE"
+vault_es_grafana_password: "scEV9kohjICGxPgfW0ucNXwfI9"
+vault_es_prom_password: "msrjz16b5SltBD6ri12t7UifemHjZBvk"
+vault_grafana_admin_password: "Gr4f4n4L4b_2026xKm"
+vault_ca_passphrase: "ggBDaIS+leu1CUPe0fXF2Bm5xfkmtmn+"

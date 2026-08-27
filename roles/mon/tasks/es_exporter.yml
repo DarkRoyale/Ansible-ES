@@ -1,0 +1,24 @@
+---
+- name: Install the Elasticsearch exporter
+  ansible.builtin.apt:
+    name: "{{ mon_es_exporter_packages }}"
+    state: present
+    update_cache: true
+    cache_valid_time: 3600
+
+- name: Configure the Elasticsearch exporter
+  ansible.builtin.template:
+    src: es-exporter.default.j2
+    dest: "{{ mon_es_exporter_defaults_file }}"
+    owner: root
+    group: root
+    mode: "0600"
+    backup: true
+  no_log: true
+  notify: Restart the Elasticsearch exporter
+
+- name: Enable and start the Elasticsearch exporter
+  ansible.builtin.systemd_service:
+    name: "{{ mon_es_exporter_service }}"
+    state: started
+    enabled: true

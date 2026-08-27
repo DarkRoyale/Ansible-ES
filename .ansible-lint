@@ -1,0 +1,24 @@
+---
+profile: moderate
+
+exclude_paths:
+  - .vagrant/
+  - .github/
+  - pki/
+  - reports/
+  - .molecule/
+  - inventory/lab/group_vars/all/vault.yml
+  - inventory/lab/group_vars/es/vault.yml
+
+kinds:
+  - yaml: "cluster.yml"
+  - yaml: "inventory/lab/hosts.yml"
+
+warn_list:
+  - command-instead-of-module
+  - experimental
+
+skip_list:
+  - yaml[line-length]
+
+offline: false

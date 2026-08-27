@@ -1,0 +1,10 @@
+---
+compliance_enable_universe: false  
+compliance_scanner_packages:
+  - lynis
+compliance_min_hardening_index: 60
+compliance_fail_below_threshold: false 
+compliance_remote_dir: /var/tmp/lynis
+compliance_local_dir: "{{ playbook_dir }}/../reports"
+compliance_timeout: 600
+compliance_cleanup: false

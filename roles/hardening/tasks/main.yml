@@ -1,0 +1,20 @@
+---
+- name: Harden the SSH daemon
+  ansible.builtin.include_tasks: ssh.yml
+  when: hardening_ssh_enabled | bool
+  tags: [hardening_ssh]
+
+- name: Harden kernel parameters and modules
+  ansible.builtin.include_tasks: kernel.yml
+  when: hardening_kernel_enabled | bool
+  tags: [hardening_kernel]
+
+- name: Harden accounts, sudo and file permissions
+  ansible.builtin.include_tasks: accounts.yml
+  when: hardening_accounts_enabled | bool
+  tags: [hardening_accounts]
+
+- name: Deploy the audit subsystem
+  ansible.builtin.include_tasks: auditd.yml
+  when: hardening_auditd_enabled | bool
+  tags: [hardening_audit]

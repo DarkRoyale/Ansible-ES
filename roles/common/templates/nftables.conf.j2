@@ -1,0 +1,46 @@
+#!/usr/sbin/nft -f
+# {{ ansible_managed }}
+flush ruleset
+
+table inet filter {
+    chain input {
+        type filter hook input priority filter; policy drop;
+
+        iif lo accept
+        ct state established,related accept
+        ct state invalid counter drop
+
+        ip protocol icmp counter accept
+        ip6 nexthdr ipv6-icmp accept
+
+        udp sport 67 udp dport 68 counter accept
+
+        tcp dport {{ common_firewall_ssh_port }} ip saddr { {{ common_firewall_ssh_sources | join(', ') }} } ct state new counter accept
+
+{% for rule in common_firewall_allow %}
+{% set srcs = rule.sources | default([]) | select | list %}
+{% if srcs | length > 0 %}
+        # {{ rule.comment | default(rule.port) }}
+        tcp dport {{ rule.port }} ip saddr { {{ srcs | join(', ') }} } ct state new counter accept
+{% endif %}
+
+{% for rule in common_firewall_trusted_peers %}
+{% set srcs = rule.sources | default([]) | select | list %}
+{% if srcs | length > 0 %}
+    tcp sport {{ rule.port }} ip saddr { {{ srcs | join(', ') }} } counter accept
+{% endif %}
+{% endfor %}
+
+{% endfor %}
+
+        limit rate 5/minute burst 10 packets log prefix "nft-drop " counter
+    }
+
+    chain forward {
+        type filter hook forward priority filter; policy drop;
+    }
+
+    chain output {
+        type filter hook output priority filter; policy accept;
+    }
+}

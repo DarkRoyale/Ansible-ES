@@ -1,0 +1,65 @@
+---
+name: CI
+
+'on':
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  lint:
+    name: Lint and syntax check
+    runs-on: ubuntu-22.04
+    steps:
+      - name: Check out the repository
+        uses: actions/checkout@v4
+
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+          cache: pip
+
+      - name: Install the Python toolchain
+        run: |
+          python -m pip install --upgrade pip
+          pip install -r requirements.txt
+
+      - name: Install the Ansible collections
+        run: ansible-galaxy collection install -r requirements.yml
+
+      - name: yamllint
+        run: yamllint .
+
+      - name: ansible-lint
+        run: ansible-lint
+
+      - name: Decide whether the syntax check can run
+        env:
+          VAULT_PASSWORD: ${{ secrets.VAULT_PASSWORD }}
+        run: |
+          if [ -z "$VAULT_PASSWORD" ]; then
+            echo "::notice::VAULT_PASSWORD is not set — syntax-check skipped"
+            echo "SYNTAX=skip" >> "$GITHUB_ENV"
+          else
+            printf '%s' "$VAULT_PASSWORD" > .vault_pass
+            chmod 600 .vault_pass
+            echo "SYNTAX=run" >> "$GITHUB_ENV"
+          fi
+
+      - name: Syntax check every playbook
+        if: env.SYNTAX == 'run'
+        run: |
+          set -e
+          for pb in playbooks/*.yml; do
+            echo "==> $pb"
+            ansible-playbook "$pb" --syntax-check
+          done
+
+      - name: Shred the vault password
+        if: always()
+        run: rm -f .vault_pass

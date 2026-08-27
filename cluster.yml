@@ -1,0 +1,16 @@
+---
+es_nodes: 3              
+es_master_count: 3       
+haproxy_nodes: 1         
+mon_nodes: 1             
+
+box: "bento/ubuntu-24.04"
+subnet: "192.168.240"
+vm_dir: "E:/vagrant/vms"
+
+es_memory: 4096
+es_cpus: 2
+haproxy_memory: 512
+haproxy_cpus: 1
+mon_memory: 1536
+mon_cpus: 2

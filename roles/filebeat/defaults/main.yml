@@ -1,0 +1,65 @@
+---
+# PACKAGE
+filebeat_version: "{{ stack_version | default('8.15.0') }}"
+filebeat_packages:
+  - "filebeat={{ filebeat_version }}"
+filebeat_service_name: filebeat
+filebeat_hold_version: true
+filebeat_conf_dir: /etc/filebeat
+filebeat_conf: "{{ filebeat_conf_dir }}/filebeat.yml"
+filebeat_lab_label: es-lab
+
+# WHERE TO UPLOAD
+filebeat_es_port: 9200
+filebeat_target_ips: >-
+  {{ (haproxy_ips | default([]) | length > 0)
+     | ternary(haproxy_ips | default([]), es_node_ips | default([])) }}
+filebeat_output_hosts: >-
+  {{ filebeat_target_ips
+     | product([filebeat_es_port])
+     | map('join', ':')
+     | map('regex_replace', '^', 'https://')
+     | list }}
+
+filebeat_ca_file: "{{ filebeat_conf_dir }}/ca.crt"
+filebeat_local_ca: "{{ playbook_dir }}/../pki/ca.crt"
+filebeat_username: filebeat_writer
+filebeat_password: "{{ vault_es_filebeat_password }}"
+filebeat_ssl_verification_mode: full
+
+# INDEX
+filebeat_index_prefix: logs-lab
+filebeat_index: "{{ filebeat_index_prefix }}-%{+yyyy.MM.dd}"
+
+# WHAT TO READ
+filebeat_common_inputs:
+  - id: system
+    service: system
+    paths:
+      - /var/log/syslog
+      - /var/log/auth.log
+
+filebeat_group_inputs:
+  es:
+    - id: elasticsearch
+      service: elasticsearch
+      paths:
+        - /var/log/elasticsearch/*.log
+      multiline_pattern: '^\['
+  haproxy:
+    - id: haproxy
+      service: haproxy
+      paths:
+        - /var/log/haproxy.log
+
+filebeat_inputs: >-
+  {{ filebeat_common_inputs
+     + (filebeat_group_inputs | dict2items
+        | selectattr('key', 'in', group_names)
+        | map(attribute='value') | flatten | list) }}
+
+# RESOURCES (small nodes)
+filebeat_bulk_max_size: 50
+filebeat_worker: 1
+filebeat_queue_events: 2048
+filebeat_logging_level: info

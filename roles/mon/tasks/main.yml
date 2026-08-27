@@ -1,0 +1,16 @@
+---
+- name: Install the node exporter
+  ansible.builtin.include_tasks: node_exporter.yml
+  tags: [mon_node_exporter]
+
+- name: Install and configure Prometheus
+  ansible.builtin.include_tasks: prometheus.yml
+  tags: [mon_prometheus]
+
+- name: Install and configure the Elasticsearch exporter
+  ansible.builtin.include_tasks: es_exporter.yml
+  tags: [mon_es_exporter]
+
+- name: Install and configure Grafana
+  ansible.builtin.include_tasks: grafana.yml
+  tags: [mon_grafana]

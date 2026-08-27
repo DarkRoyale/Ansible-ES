@@ -1,0 +1,57 @@
+---
+- name: Ensure the apt keyring directory exists
+  ansible.builtin.file:
+    path: "{{ es_apt_keyring | dirname }}"
+    state: directory
+    owner: root
+    group: root
+    mode: "0755"
+
+- name: Install the Elastic signing key
+  ansible.builtin.get_url:
+    url: "{{ es_apt_key_url }}"
+    dest: "{{ es_apt_keyring }}"
+    owner: root
+    group: root
+    mode: "0644"
+    force: true
+
+- name: Read the signing key back
+  ansible.builtin.slurp:
+    src: "{{ es_apt_keyring }}"
+  register: es_key_blob
+
+- name: Verify the file really is an armored PGP key
+  ansible.builtin.assert:
+    that:
+      - "'BEGIN PGP PUBLIC KEY BLOCK' in (es_key_blob.content | b64decode)"
+    fail_msg: >-
+      {{ es_apt_keyring }} is not a PGP key
+
+- name: Remove the legacy one-line repository definition
+  ansible.builtin.file:
+    path: "/etc/apt/sources.list.d/{{ es_apt_repo_filename }}.list"
+    state: absent
+  register: es_legacy_repo
+
+- name: Ensure python3-debian is available for deb822 sources
+  ansible.builtin.apt:
+    name: python3-debian
+    state: present
+
+- name: Add the Elastic 8.x apt repository
+  ansible.builtin.deb822_repository:
+    name: "{{ es_apt_repo_filename }}"
+    types: [deb]
+    uris: "{{ es_apt_repo_url }}"
+    suites: ["{{ es_apt_repo_suite }}"]
+    components: ["{{ es_apt_repo_component }}"]
+    signed_by: "{{ es_apt_keyring }}"
+    enabled: true
+    state: present
+  register: es_repo
+
+- name: Refresh the apt cache after a repository change
+  ansible.builtin.apt:
+    update_cache: true
+  when: es_repo is changed or es_legacy_repo is changed

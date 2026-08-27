@@ -1,0 +1,62 @@
+# {{ ansible_managed }}
+cluster.name: {{ es_cluster_name }}
+node.name: {{ inventory_hostname }}
+node.roles: {{ es_node_roles | to_json }}
+
+path.data: {{ es_data_dir }}
+path.logs: {{ es_log_dir }}
+
+{% if es_snapshot_repo_path is defined %}
+path.repo: ["{{ es_snapshot_repo_path }}"]
+{% endif %}
+
+network.bind_host: {{ es_bind_hosts | to_json }}
+network.publish_host: {{ es_publish_host }}
+http.port: {{ es_http_port }}
+transport.port: {{ es_transport_port }}
+
+{% set _my_seed = es_publish_host + ':' + es_transport_port | string %}
+{% set _single_node = (es_seed_hosts | length == 1 and es_seed_hosts[0] == _my_seed) %}
+{% if _single_node %}
+discovery.type: single-node
+{% else %}
+discovery.seed_hosts: {{ es_seed_hosts | to_json }}
+{% if es_bootstrap | bool %}
+cluster.initial_master_nodes: {{ es_initial_masters | to_json }}
+{% endif %}
+{% endif %}
+
+bootstrap.memory_lock: {{ es_memory_lock | ternary('true', 'false') }}
+
+xpack.license.self_generated.type: {{ es_license_type }}
+
+xpack.security.enabled: true
+xpack.security.autoconfiguration.enabled: {{ es_autoconfig_enabled | ternary('true', 'false') }}
+xpack.security.enrollment.enabled: false
+
+xpack.security.transport.ssl.enabled: true
+xpack.security.transport.ssl.verification_mode: {{ es_transport_verification }}
+xpack.security.transport.ssl.client_authentication: required
+xpack.security.transport.ssl.certificate_authorities: ["{{ es_certs_dir }}/ca.crt"]
+xpack.security.transport.ssl.certificate: "{{ es_certs_dir }}/transport.crt"
+xpack.security.transport.ssl.key: "{{ es_certs_dir }}/transport.key"
+
+xpack.security.http.ssl.enabled: true
+xpack.security.http.ssl.client_authentication: none
+xpack.security.http.ssl.certificate_authorities: ["{{ es_certs_dir }}/ca.crt"]
+xpack.security.http.ssl.certificate: "{{ es_certs_dir }}/http.crt"
+xpack.security.http.ssl.key: "{{ es_certs_dir }}/http.key"
+
+{% if es_audit_enabled | bool %}
+xpack.security.audit.enabled: true
+{% endif %}
+
+action.destructive_requires_name: true
+xpack.ml.enabled: false
+ingest.geoip.downloader.enabled: false
+
+cluster.fault_detection.follower_check.timeout: {{ es_follower_check_timeout }}
+cluster.fault_detection.follower_check.retry_count: {{ es_follower_check_retry_count }}
+cluster.fault_detection.leader_check.timeout: {{ es_leader_check_timeout }}
+cluster.fault_detection.leader_check.retry_count: {{ es_leader_check_retry_count }}
+cluster.publish.timeout: {{ es_publish_timeout }}

@@ -1,0 +1,72 @@
+---
+- name: Install the audit daemon
+  ansible.builtin.apt:
+    name: "{{ hardening_auditd_packages }}"
+    state: present
+  throttle: 1
+
+- name: Cap the size of the audit log
+  ansible.builtin.lineinfile:
+    path: /etc/audit/auditd.conf
+    regexp: "^{{ item.key }}\\s*="
+    line: "{{ item.key }} = {{ item.value }}"
+  loop:
+    - { key: max_log_file, value: "{{ hardening_auditd_max_log_file }}" }
+    - { key: num_logs, value: "{{ hardening_auditd_num_logs }}" }
+    - { key: max_log_file_action, value: rotate }
+  loop_control:
+    label: "{{ item.key }}"
+  notify: Reload auditd
+
+- name: Deploy the lab audit rules
+  ansible.builtin.template:
+    src: audit.rules.j2
+    dest: "{{ hardening_auditd_rules_file }}"
+    owner: root
+    group: root
+    mode: "0640"
+    backup: true
+  notify: Reload the audit rules
+
+- name: Enable and start auditd
+  ansible.builtin.systemd_service:
+    name: auditd
+    state: started
+    enabled: true
+
+- name: Flush handlers so the checks below see the final state
+  ansible.builtin.meta: flush_handlers
+
+- name: Read the audit rules currently loaded in the kernel
+  ansible.builtin.command:
+    cmd: auditctl -l
+  register: hardening_auditctl_before
+  changed_when: false
+
+- name: Load the rule file when the kernel is missing the rules
+  ansible.builtin.command:
+    cmd: augenrules --load
+  register: hardening_augenrules_converge
+  changed_when: true
+  failed_when: >-
+    hardening_augenrules_converge.rc != 0
+    and 'immutable' not in (hardening_augenrules_converge.stderr | default('') | lower)
+  when: >-
+    'No rules' in hardening_auditctl_before.stdout
+    or (hardening_auditctl_before.stdout_lines | length) < (hardening_auditd_min_rules | int)
+
+- name: Re-read the audit rules after loading
+  ansible.builtin.command:
+    cmd: auditctl -l
+  register: hardening_auditctl
+  changed_when: false
+
+- name: Assert the rules actually reached the kernel
+  ansible.builtin.assert:
+    that:
+      - "'No rules' not in hardening_auditctl.stdout"
+      - (hardening_auditctl.stdout_lines | length) >= (hardening_auditd_min_rules | int)
+    fail_msg: >-
+      In the kernel {{ hardening_auditctl.stdout_lines | length }} rules instead of
+      {{ hardening_auditd_min_rules }}. Diagnostics: augenrules --load ; auditctl -s
+    quiet: true

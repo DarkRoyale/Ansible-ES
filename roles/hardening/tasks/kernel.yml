@@ -1,0 +1,38 @@
+---
+- name: Apply the hardening sysctl settings
+  ansible.posix.sysctl:
+    name: "{{ item.key }}"
+    value: "{{ item.value }}"
+    sysctl_file: "{{ hardening_sysctl_file }}"
+    sysctl_set: true
+    state: present
+    reload: true
+  loop: "{{ hardening_sysctl | dict2items }}"
+  loop_control:
+    label: "{{ item.key }}={{ item.value }}"
+  failed_when: false
+  register: hardening_sysctl_result
+
+- name: Report sysctl keys the kernel rejected
+  ansible.builtin.debug:
+    msg: >-
+      The kernel did not accept {{ item.item.key }} — probably the module is not loaded.
+  loop: "{{ hardening_sysctl_result.results }}"
+  loop_control:
+    label: "{{ item.item.key }}"
+  when: item.failed | default(false)
+
+- name: Block unused filesystem and network modules
+  ansible.builtin.template:
+    src: modprobe-blacklist.conf.j2
+    dest: "{{ hardening_modprobe_file }}"
+    owner: root
+    group: root
+    mode: "0644"
+
+- name: Unload the blocked modules if they are currently loaded
+  community.general.modprobe:
+    name: "{{ item }}"
+    state: absent
+  loop: "{{ hardening_blocked_modules }}"
+  failed_when: false

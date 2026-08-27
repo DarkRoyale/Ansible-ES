@@ -1,0 +1,39 @@
+---
+- name: Decide what kind of rotation this is
+  hosts: localhost
+  gather_facts: false
+  tags: [rotate_certs]
+  tasks:
+    - name: Warn loudly when the CA itself is being replaced
+      ansible.builtin.assert:
+        that:
+          - not (rotate_ca | default(false) | bool)
+        fail_msg: |-
+          Replacing the CA is NOT a rolling operation.
+        quiet: true
+      when: not (i_know_what_i_am_doing | default(false) | bool)
+
+- name: Issue fresh node certificates
+  hosts: es
+  become: true
+  gather_facts: true
+  tags: [rotate_certs]
+  vars:
+    certs_force_regenerate: true
+    es_group: elasticsearch
+  tasks:
+    - name: Back up the current PKI on the node
+      ansible.builtin.copy:
+        src: "{{ es_certs_dir }}/"
+        dest: "{{ es_certs_dir }}.bak-{{ ansible_date_time.epoch }}/"
+        remote_src: true
+        owner: root
+        group: "{{ es_group }}"
+        mode: preserve
+
+    - name: Re-run the certificate role
+      ansible.builtin.include_role:
+        name: certs
+
+- name: Roll the cluster onto the new certificates
+  ansible.builtin.import_playbook: es-rolling-restart.yml

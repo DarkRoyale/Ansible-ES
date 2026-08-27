@@ -1,0 +1,96 @@
+---
+# 0. CLUSTER INVARIANTS
+- name: Preflight — cluster-wide invariants
+  hosts: localhost
+  gather_facts: false
+  tags: [always]
+  tasks:
+    - name: Master-eligible nodes must be an odd number
+      ansible.builtin.assert:
+        that:
+          - groups['es_master'] | default([]) | length >= 1
+          - groups['es_master'] | default([]) | length is odd
+        fail_msg: >-
+          Master-eligible nodes: {{ groups['es_master'] | default([]) | length }}.
+          Split-brain will occur if the network is split.
+        success_msg: >-
+          Quorum {{ groups['es_master'] | length }}, survives the loss of
+          {{ (groups['es_master'] | length - 1) // 2 }} nodes
+
+# 1. BASE OS PREPARATION
+- name: Base OS preparation
+  hosts: all
+  become: true
+  any_errors_fatal: true
+  tags: [common]
+  roles:
+    - role: common
+
+# 2. PKI: own CA and node certificates
+- name: Issue TLS certificates
+  hosts: es
+  become: true
+  any_errors_fatal: true
+  tags: [certs]
+  roles:
+    - role: certs
+
+# 3. Elasticsearch cluster
+- name: Elasticsearch cluster
+  hosts: es
+  become: true
+  any_errors_fatal: true
+  tags: [elasticsearch]
+  roles:
+    - role: elasticsearch
+
+# 4. HAProxy entry point
+- name: HAProxy entry point
+  hosts: haproxy
+  become: true
+  any_errors_fatal: true
+  tags: [haproxy]
+  roles:
+    - role: haproxy
+
+# 5. Monitoring stack
+- name: Monitoring stack
+  hosts: mon
+  become: true
+  tags: [mon]
+  roles:
+    - role: mon
+
+# 6. Log shipping
+- name: Log shipping
+  hosts: all
+  become: true
+  tags: [filebeat]
+  roles:
+    - role: filebeat
+
+# 7. OS hardening
+- name: OS hardening
+  hosts: all
+  become: true
+  serial: 1
+  tags: [hardening]
+  roles:
+    - role: hardening
+- name: Node exporter everywhere
+  hosts: all
+  become: true
+  tags: [mon, node_exporter]
+  tasks:
+    - name: Install the node exporter from the mon role
+      ansible.builtin.include_role:
+        name: mon
+        tasks_from: node_exporter
+
+# 8. Verify hardening (Ansible-native + Lynis)
+- name: Verify hardening (Lynis audit + Ansible checks)
+  hosts: all
+  become: true
+  tags: [verify, compliance]
+  roles:
+    - role: compliance

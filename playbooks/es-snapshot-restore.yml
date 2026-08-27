@@ -1,0 +1,177 @@
+---
+- name: Export the backup share from the monitoring node
+  hosts: mon
+  become: true
+  gather_facts: true
+  tags: [snapshot]
+  tasks:
+    - name: Install the NFS server
+      ansible.builtin.apt:
+        name: nfs-kernel-server
+        state: present
+        update_cache: true
+        cache_valid_time: 3600
+
+    - name: Create the export directory
+      ansible.builtin.file:
+        path: "{{ es_snapshot_repo_path }}"
+        state: directory
+        owner: nobody
+        group: nogroup
+        mode: "0777"
+
+    - name: Export it to the lab subnet only
+      ansible.builtin.copy:
+        content: "{{ es_snapshot_repo_path }} {{ lab_subnet }}(rw,sync,no_subtree_check,all_squash)\n"
+        dest: /etc/exports
+        owner: root
+        group: root
+        mode: "0644"
+      notify: Reload the exports
+
+    - name: Apply the firewall rules from the inventory
+      ansible.builtin.include_role:
+        name: common
+        tasks_from: firewall
+
+  handlers:
+    - name: Reload the exports
+      ansible.builtin.command:
+        cmd: exportfs -ra
+      changed_when: true
+
+- name: Mount the share on the Elasticsearch nodes
+  hosts: es
+  become: true
+  gather_facts: true
+  tags: [snapshot]
+  tasks:
+    - name: Install the NFS client
+      ansible.builtin.apt:
+        name: nfs-common
+        state: present
+      throttle: 1
+
+    - name: Mount the backup share
+      ansible.posix.mount:
+        src: "{{ (mon_ips | first) }}:{{ es_snapshot_repo_path }}"
+        path: "{{ es_snapshot_repo_path }}"
+        fstype: nfs
+        opts: rw,hard,intr,_netdev
+        state: mounted
+
+- name: Verify the cluster will accept this repository path
+  hosts: es[0]
+  become: true
+  gather_facts: false
+  tags: [snapshot]
+  tasks:
+    - name: Ask the nodes which repository paths they allow
+      ansible.builtin.shell:
+        cmd: >-
+          curl -s --cacert {{ es_certs_dir }}/ca.crt -u "elastic:$ES_PASS"
+          'https://localhost:9200/_nodes/settings?filter_path=nodes.*.settings.path.repo'
+      environment:
+        ES_PASS: "{{ vault_es_elastic_password }}"
+      register: snap_pathrepo
+      changed_when: false
+
+    - name: Refuse to continue when path.repo is not configured
+      ansible.builtin.assert:
+        that:
+          - es_snapshot_repo_path in snap_pathrepo.stdout
+        fail_msg: |-
+          Nodes do not know about {{ es_snapshot_repo_path }}.
+        quiet: true
+
+- name: Register the repository and run the requested action
+  hosts: es[0]
+  become: true
+  gather_facts: false
+  tags: [snapshot]
+  vars:
+    snapshot_action: list
+    snapshot_name: "lab-{{ lookup('pipe', 'date +%Y%m%d-%H%M%S') }}"
+    snapshot_indices: "*"
+  tasks:
+    - name: Build the curl prefix
+      ansible.builtin.set_fact:
+        snap_curl: >-
+          curl -s --fail-with-body --cacert {{ es_certs_dir }}/ca.crt
+          -u "elastic:$ES_PASS" -H 'Content-Type: application/json'
+
+    - name: Register the filesystem repository
+      ansible.builtin.shell:
+        cmd: >-
+          {{ snap_curl }} -X PUT
+          'https://localhost:9200/_snapshot/{{ es_snapshot_repo_name }}'
+          -d '{"type":"fs","settings":{"location":"{{ es_snapshot_repo_path }}","compress":true}}'
+      environment:
+        ES_PASS: "{{ vault_es_elastic_password }}"
+      register: snap_repo
+      changed_when: "'acknowledged' in snap_repo.stdout"
+
+    - name: Verify every node can write to the repository
+      ansible.builtin.shell:
+        cmd: >-
+          {{ snap_curl }} -X POST
+          'https://localhost:9200/_snapshot/{{ es_snapshot_repo_name }}/_verify'
+      environment:
+        ES_PASS: "{{ vault_es_elastic_password }}"
+      register: snap_verify
+      changed_when: false
+      failed_when: (snap_verify.stdout | from_json).nodes | default({}) | length < (groups['es'] | length)
+
+    - name: List the snapshots
+      ansible.builtin.shell:
+        cmd: >-
+          {{ snap_curl }}
+          'https://localhost:9200/_cat/snapshots/{{ es_snapshot_repo_name }}?v'
+      environment:
+        ES_PASS: "{{ vault_es_elastic_password }}"
+      register: snap_list
+      changed_when: false
+      when: snapshot_action == 'list'
+
+    - name: Show them
+      ansible.builtin.debug:
+        var: snap_list.stdout_lines
+      when: snapshot_action == 'list'
+
+    - name: Take a snapshot
+      ansible.builtin.shell:
+        cmd: >-
+          {{ snap_curl }} -X PUT
+          'https://localhost:9200/_snapshot/{{ es_snapshot_repo_name }}/{{ snapshot_name }}?wait_for_completion=true'
+          -d '{"indices":"{{ snapshot_indices }}","include_global_state":true}'
+      environment:
+        ES_PASS: "{{ vault_es_elastic_password }}"
+      register: snap_create
+      changed_when: true
+      when: snapshot_action == 'create'
+      failed_when: >-
+        snapshot_action == 'create'
+        and (snap_create.stdout | from_json).snapshot.state | default('') != 'SUCCESS'
+
+    - name: Close the indices before restoring over them
+      ansible.builtin.shell:
+        cmd: "{{ snap_curl }} -X POST 'https://localhost:9200/{{ snapshot_indices }}/_close'"
+      environment:
+        ES_PASS: "{{ vault_es_elastic_password }}"
+      changed_when: true
+      when: snapshot_action == 'restore'
+
+    - name: Restore
+      ansible.builtin.shell:
+        cmd: >-
+          {{ snap_curl }} -X POST
+          'https://localhost:9200/_snapshot/{{ es_snapshot_repo_name }}/{{ snapshot_name }}/_restore?wait_for_completion=true'
+          -d '{"indices":"{{ snapshot_indices }}"}'
+      environment:
+        ES_PASS: "{{ vault_es_elastic_password }}"
+      register: snap_restore
+      changed_when: true
+      when: snapshot_action == 'restore'
+      failed_when: >-
+        snapshot_action == 'restore'
+        and 'error' in snap_restore.stdout

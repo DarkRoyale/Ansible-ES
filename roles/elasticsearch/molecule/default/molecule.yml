@@ -1,0 +1,40 @@
+---
+dependency:
+  name: galaxy
+  options:
+    requirements-file: ../../../../requirements.yml
+
+driver:
+  name: default
+  options:
+    managed: false
+    ansible_connection_options:
+      ansible_connection: ssh
+
+platforms:
+  - name: test-1
+
+provisioner:
+  name: ansible
+  config_options:
+    defaults:
+      interpreter_python: auto_silent
+      host_key_checking: false
+      vault_password_file: ../../../../.vault_pass
+    ssh_connection:
+      pipelining: true
+  inventory:
+    links:
+      hosts: ../../../../inventory/lab/hosts.yml
+      group_vars: ../../../../inventory/lab/group_vars
+
+scenario:
+  test_sequence:
+    - dependency
+    - syntax
+    - converge
+    - idempotence
+    - verify
+
+verifier:
+  name: ansible

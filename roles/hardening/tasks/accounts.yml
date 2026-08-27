@@ -1,0 +1,61 @@
+---
+- name: Tighten the password policy in login.defs
+  ansible.builtin.lineinfile:
+    path: /etc/login.defs
+    regexp: "^#?\\s*{{ item.key }}\\s+"
+    line: "{{ item.key }}\t{{ item.value }}"
+    state: present
+    owner: root
+    group: root
+    mode: "0644"
+  loop: "{{ hardening_login_defs | dict2items }}"
+  loop_control:
+    label: "{{ item.key }}"
+
+- name: Create the sudo log file
+  ansible.builtin.file:
+    path: "{{ hardening_sudo_log }}"
+    state: touch
+    owner: root
+    group: root
+    mode: "0600"
+    modification_time: preserve
+    access_time: preserve
+
+- name: Deploy the sudo hardening drop-in
+  ansible.builtin.copy:
+    dest: "{{ hardening_sudoers_file }}"
+    owner: root
+    group: root
+    mode: "0440"
+    validate: "/usr/sbin/visudo -cf %s"
+    content: |
+      # ЗГЕНЕРОВАНО Ansible (roles/hardening)
+      Defaults logfile="{{ hardening_sudo_log }}"
+      Defaults log_input, log_output
+      Defaults iolog_dir=/var/log/sudo-io
+      {% if hardening_sudo_use_pty %}
+      Defaults use_pty
+      {% endif %}
+
+- name: Enforce ownership and mode on sensitive paths
+  ansible.builtin.file:
+    path: "{{ item.path }}"
+    owner: "{{ item.owner | default('root') }}"
+    group: "{{ item.group | default('root') }}"
+    mode: "{{ item.mode }}"
+  loop: "{{ hardening_file_permissions }}"
+  loop_control:
+    label: "{{ item.path }}"
+
+- name: Find accounts with an empty password
+  ansible.builtin.shell:
+    cmd: "awk -F: '($2 == \"\") { print $1 }' /etc/shadow"
+  register: hardening_empty_passwords
+  changed_when: false
+
+- name: Lock any account that has no password
+  ansible.builtin.user:
+    name: "{{ item }}"
+    password_lock: true
+  loop: "{{ hardening_empty_passwords.stdout_lines }}"
